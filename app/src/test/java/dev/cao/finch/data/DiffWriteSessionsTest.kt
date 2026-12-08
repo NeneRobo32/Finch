@@ -60,6 +60,8 @@ class DiffWriteSessionsTest {
         override fun observeLastPlayedAll(): Flow<List<LastPlayedRow>> = TODO()
         override fun observeDistinctGamesInRange(fromMillis: Long, toMillis: Long): Flow<Int> = TODO()
         override suspend fun runningCount(): Int = TODO()
+        override suspend fun allSessions(): List<PlaySession> = rows.toList()
+        override suspend fun countAll(): Int = rows.size
         override fun observeRecentWithGame(): Flow<List<SessionWithGame>> = TODO()
         override fun observeTotalBetween(fromMillis: Long, toMillis: Long): Flow<Long?> = TODO()
         override suspend fun totalBetween(fromMillis: Long, toMillis: Long): Long? = TODO()

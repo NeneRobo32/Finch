@@ -118,6 +118,13 @@ interface SessionDao {
     @Query("SELECT COUNT(*) FROM play_sessions WHERE endTime IS NULL")
     suspend fun runningCount(): Int
 
+    /** 合并恢复用：全量会话（含未结束），按来源+起点建去重索引 */
+    @Query("SELECT * FROM play_sessions")
+    suspend fun allSessions(): List<PlaySession>
+
+    @Query("SELECT COUNT(*) FROM play_sessions")
+    suspend fun countAll(): Int
+
     @Transaction
     @Query("SELECT * FROM play_sessions ORDER BY startTime DESC LIMIT 300")
     fun observeRecentWithGame(): Flow<List<SessionWithGame>>

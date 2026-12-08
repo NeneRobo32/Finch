@@ -66,6 +66,7 @@ IGDB 已整体移除（国内直连不通）；HLTB 改走 Crashdummy 中转 API
 | v0.29.11 ✅已交付 | 换周抽动的真源在作息卡 | 0.29.10 之后切周/切月不抽了，但翻周仍抖，问题不在排行卡：`spans` 用 `collectAsState(initial=emptyList())` 收，新 Flow 第一发未到时柱状图先塌成 0；即便留住 spans，`rhythmFrom/rhythmTo` 已换新窗，旧会话全被裁光，柱子照样塌；每根柱 `ms/maxMs` 在换周后统一瞬移；`高峰时段` 整段包在 `if (hours.isNotEmpty())` 里会先消失再长出来。改法：新增 `RhythmWindow(from,to,spans)` 把窗口与会话绑成一份整体保留、`spans` 改走 `collectRetaining`、周几与小时柱都改 `animateFloatAsState(FinchMotion.settle())` 各自补间、`高峰时段` 段恒定占位 | 23（不变） | 无 |
 | v0.29.12 ✅已交付 | 其余卡片换期不再先归零 | 0.29.11 只修了作息卡。按同一模式把全工程 62 处 `collectAsState` 过了一遍，确认「随窗口重建的 Flow + initial 空值」还剩 `StatsScreen` 六条与 `YearReportScreen` 七条，统一改成 `collectRetaining`；`collectRetaining` 从 private 提到新文件 `ui/FlowState.kt`（internal），`RhythmWindow` 一并挪过去供年度报告复用。没改的三类理由写进 CHANGELOG：窗口不变 / 整页导航 / ViewModel 固定 StateFlow | 23（不变） | 无 |
 | v0.29.13 ✅已交付 | 删「高峰时段」＋外观分组默认收起 | 作息卡只留周几柱：「高峰时段」那 24 根小时柱跟周几柱表达同一件事，整段删掉（`RhythmCard` 去掉 `hours` 形参、`RhythmBuckets` 只留 `weekday`；`partitionRhythm` 的逐小时切段仍保留——跨零点摊到周几靠它）。设置页「外观」分组原 `initiallyExpanded = true` 默认展开，改成默认收起，与其余分组一致 | 23（不变） | 无 |
+| v0.30.0 ✅已交付 | 备份合并恢复 | 「从备份恢复」从**整库覆盖**改成**只补不删的合并**：先只读一遍备份把概览（游戏/记录/关注数、前 3 款游戏名）放进确认弹窗，用户选「保留已有编辑」或「覆盖匹配记录」再落库。匹配键按可信度降序 steam / switch / psn / 名字加平台（名字必须带平台，同名不同平台不许串），会话按「目标 gameId + 来源 + 起点」去重（与 SessionDao.at 同口径），平台快照按累计取大、时间取新，愿望单 key 冲突让位本地。全程 Room 事务、不关库不重启；累计时长单调取大，备份更旧也不会把时长改小。新增 BackupMerge.kt（纯口径）+ BackupMergeRunner.kt（执行器），21 条单测 | 23（不变） | 无 |
 | 远期 / 明确不做 | — | 前台自动识别、账号云同步、国际化明确不做 | — | — |
 
 ```mermaid

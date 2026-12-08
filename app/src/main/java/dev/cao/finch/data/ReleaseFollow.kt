@@ -89,4 +89,7 @@ interface ReleaseFollowDao {
         saleEndIso: String?,
         productId: String?,
     )
+
+    @Query("SELECT COUNT(*) FROM release_follows")
+    suspend fun countAll(): Int
 }

@@ -6,7 +6,11 @@ import android.net.Uri
 import androidx.lifecycle.viewModelScope
 import dev.cao.finch.FinchApp
 import dev.cao.finch.data.BackupManager
+import dev.cao.finch.data.BackupMergeRunner
+import dev.cao.finch.data.BackupSummary
 import dev.cao.finch.data.Game
+import dev.cao.finch.data.MergeReport
+import dev.cao.finch.data.RestoreMode
 import dev.cao.finch.data.PlaySession
 import dev.cao.finch.data.PlatinumWatch
 import dev.cao.finch.data.PsnClient
@@ -28,6 +32,28 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
+
+/**
+ * 合并结果的收尾文案（纯函数，单测 `MergeDoneTextTest` 直接调）。
+ * 只报「真的写进库了多少」——匹配上但字段没变的行不算成果，不该拿去凑数字。
+ */
+internal fun mergeDoneText(report: MergeReport): String {
+    if (report.rowsWritten == 0) {
+        return "备份里的记录本地都有，没有新增（游戏 ${report.gamesMatched} 款已匹配）"
+    }
+    return buildString {
+        append("已合并：")
+        val parts = buildList {
+            if (report.gamesAdded > 0) add("新增 ${report.gamesAdded} 款游戏")
+            if (report.gamesUpdated > 0) add("更新 ${report.gamesUpdated} 款资料")
+            if (report.sessionsAdded > 0) add("补入 ${report.sessionsAdded} 条记录")
+            if (report.snapshotsMerged > 0) add("${report.snapshotsMerged} 份平台快照")
+            if (report.followsAdded > 0) add("${report.followsAdded} 个关注")
+        }
+        append(parts.joinToString("、"))
+        if (report.sessionsSkipped > 0) append("；${report.sessionsSkipped} 条记录本地已有，跳过")
+    }
+}
 
 class ImportViewModel(app: Application) : AndroidViewModel(app) {
     private companion object {
@@ -297,6 +323,84 @@ class ImportViewModel(app: Application) : AndroidViewModel(app) {
                 _backupState.value = SyncState.Failed("导出失败：" + (e.message ?: e.toString()))
             }
         }
+    }
+
+    // ---- 合并恢复（v0.30）：不覆盖、不重启，只往当前库里补 ----
+
+    /** 读完备份概览后暂存的源文件（用户确认合并前一直留着） */
+    private var pendingMergeFile: java.io.File? = null
+
+    private val _mergeSummary = MutableStateFlow<BackupSummary?>(null)
+
+    /** 非 null 时 UI 弹「合并恢复」确认框；[BackupSummary] 给用户看清备份里有什么 */
+    val mergeSummary: StateFlow<BackupSummary?> = _mergeSummary
+
+    private val _mergeReport = MutableStateFlow<MergeReport?>(null)
+    val mergeReport: StateFlow<MergeReport?> = _mergeReport
+
+    /**
+     * 第一步：选完备份文件后先只读一遍，把概览放进 [mergeSummary] 让用户确认。
+     * 只解包到 cacheDir，不动当前库；任何异常只更新 backupState 的失败文案。
+     */
+    fun beginMergeRestore(uri: Uri) {
+        _backupState.value = SyncState.Running
+        _mergeReport.value = null
+        viewModelScope.launch {
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    val tmp = java.io.File(getApplication<Application>().cacheDir, "merge-source.zip")
+                    getApplication<Application>().contentResolver.openInputStream(uri)?.use { input ->
+                        tmp.outputStream().use { input.copyTo(it) }
+                    } ?: throw java.io.IOException("无法读取所选文件")
+                    val summary = BackupMergeRunner.readSummary(getApplication(), tmp)
+                    tmp to summary
+                }
+                pendingMergeFile = result.first
+                _mergeSummary.value = result.second
+                _backupState.value = SyncState.Idle
+            } catch (e: Exception) {
+                _backupState.value = SyncState.Failed("读取备份失败：" + (e.message ?: e.toString()))
+            }
+        }
+    }
+
+    /** 取消合并：丢掉暂存文件与概览 */
+    fun cancelMergeRestore() {
+        pendingMergeFile?.delete()
+        pendingMergeFile = null
+        _mergeSummary.value = null
+    }
+
+    /** 第二步：用户选好 [mode] 后真正合并。全程在 Room 事务里，进程不重启。 */
+    fun confirmMergeRestore(mode: RestoreMode) {
+        val file = pendingMergeFile
+        val summary = _mergeSummary.value
+        if (file == null || summary == null) {
+            _backupState.value = SyncState.Failed("备份文件已失效，请重新选择")
+            return
+        }
+        _mergeSummary.value = null
+        _backupState.value = SyncState.Running
+        viewModelScope.launch {
+            try {
+                val report = withContext(Dispatchers.IO) {
+                    BackupMergeRunner.merge(getApplication(), db, file, mode)
+                }
+                pendingMergeFile = null
+                file.delete()
+                _mergeReport.value = report
+                _backupState.value = SyncState.Done(mergeDoneText(report))
+            } catch (e: Exception) {
+                pendingMergeFile = null
+                file.delete()
+                _backupState.value = SyncState.Failed("合并失败，本地数据未改动：" + (e.message ?: e.toString()))
+            }
+        }
+    }
+
+    /** 关掉合并结果卡 */
+    fun dismissMergeReport() {
+        _mergeReport.value = null
     }
 
     /** 从备份恢复：校验后整库替换并重启应用（成功路径不会返回） */

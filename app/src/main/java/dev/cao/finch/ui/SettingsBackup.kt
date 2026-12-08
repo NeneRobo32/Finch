@@ -22,9 +22,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import dev.cao.finch.data.RestoreMode
 import dev.cao.finch.ui.design.FinchButton
 import dev.cao.finch.ui.design.FinchButtonVariant
 import dev.cao.finch.ui.design.FinchCard
+import dev.cao.finch.ui.design.FinchChip
 import dev.cao.finch.ui.design.FinchDialog
 import dev.cao.finch.ui.design.FinchDivider
 import dev.cao.finch.ui.design.FinchSpace
@@ -44,13 +46,15 @@ internal fun BackupCard(importViewModel: ImportViewModel) {
     val exportLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/zip")
     ) { uri -> if (uri != null) importViewModel.exportBackup(uri) }
+    // 「从备份恢复」先只读一遍概览，用户看过内容再选合并方式（v0.30）
     val importLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
-    ) { uri -> if (uri != null) importViewModel.importBackup(uri) }
+    ) { uri -> if (uri != null) importViewModel.beginMergeRestore(uri) }
 
     FinchCard(title = "备份与恢复", icon = Icons.Filled.Backup, titleExtra = "本机数据") {
         Text(
-            "把游玩记录导出成一个 zip 文件（不含 Steam Key 等密钥）；恢复会覆盖当前全部记录并自动重启应用。",
+            "把游玩记录导出成一个 zip 文件（不含 Steam Key 等密钥）。" +
+                "从备份恢复是合并：只往当前库里补，不删任何本地记录，恢复完也不用重启应用。",
             style = MaterialTheme.typography.bodySmall,
             color = scheme.onSurfaceVariant,
         )
@@ -120,6 +124,64 @@ internal fun BackupCard(importViewModel: ImportViewModel) {
                 importViewModel.restoreAutoBackup()
             },
             onDismiss = { showAutoRestoreConfirm = false },
+        ) {}
+    }
+
+    // 合并恢复确认：先告诉用户备份里有什么，再让他选「保留已有编辑」还是「覆盖匹配记录」
+    val mergeSummary by importViewModel.mergeSummary.collectAsState()
+    val mergeReport by importViewModel.mergeReport.collectAsState()
+    var mergeMode by remember { mutableStateOf(RestoreMode.KEEP_EDIT) }
+
+    mergeSummary?.let { summary ->
+        FinchDialog(
+            title = "从备份合并",
+            subtitle = buildString {
+                append("备份里有 ${summary.gameCount} 款游戏、${summary.sessionCount} 条记录")
+                if (summary.followCount > 0) append("、${summary.followCount} 个关注")
+                append("。合并只补不删，本地已有的记录不会被移除。")
+            },
+            confirmLabel = "开始合并",
+            onConfirm = { importViewModel.confirmMergeRestore(mergeMode) },
+            onDismiss = { importViewModel.cancelMergeRestore() },
+        ) {
+            if (summary.sampleNames.isNotEmpty()) {
+                Text(
+                    "例如：${summary.sampleNames.joinToString("、")}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = scheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(FinchSpace.md))
+            }
+            Text("匹配上的游戏怎么处理？", style = MaterialTheme.typography.bodyMedium)
+            Spacer(Modifier.height(FinchSpace.sm))
+            Row(horizontalArrangement = Arrangement.spacedBy(FinchSpace.sm)) {
+                RestoreMode.entries.forEach { mode ->
+                    FinchChip(
+                        label = mode.label,
+                        selected = mergeMode == mode,
+                        onClick = { mergeMode = mode },
+                    )
+                }
+            }
+            Spacer(Modifier.height(FinchSpace.sm))
+            Text(
+                when (mergeMode) {
+                    RestoreMode.KEEP_EDIT -> "评分、感想、状态、收藏以本机为准；只补备份里有的记录和更完整的平台绑定。"
+                    RestoreMode.OVERWRITE_MATCHED -> "用备份里的评分、感想、状态覆盖匹配上的游戏；本机独有的记录不动。"
+                },
+                style = MaterialTheme.typography.labelSmall,
+                color = scheme.onSurfaceVariant,
+            )
+        }
+    }
+
+    mergeReport?.let { report ->
+        FinchDialog(
+            title = "合并完成",
+            subtitle = mergeDoneText(report),
+            dismissLabel = "好",
+            confirmLabel = null,
+            onDismiss = { importViewModel.dismissMergeReport() },
         ) {}
     }
 }
