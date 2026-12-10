@@ -98,8 +98,10 @@ fun FinchCard(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     GlassSurface(
+        // order 传 null 就是「由外层 FinchEnterScope 发号」；写 ?: 0 会把序号吞掉，
+        // 整页卡片就全拿 0 一起弹出（总结页之前就是这样）
         modifier = modifier.then(
-            Modifier.finchEnter(order = enterOrder ?: 0, enabled = animateIn),
+            Modifier.finchEnter(order = enterOrder, enabled = animateIn),
         ),
         style = style,
     ) {
@@ -667,9 +669,11 @@ fun FinchCollapsibleGroup(
 
     Column(modifier.fillMaxWidth()) {
         GlassSurface(
+            // 不传 enterOrder 也要进场：以前这里是 if (enterOrder != null)，于是调用方
+            // 一旦不写序号（现在靠作用域发号）整个分组就彻底没有进场动画
             modifier = Modifier
                 .fillMaxWidth()
-                .then(if (enterOrder != null) Modifier.finchEnter(enterOrder) else Modifier),
+                .finchEnter(order = enterOrder),
             style = GlassStyle.Tile,
             shape = FinchShapes.tile,
             onClick = { expanded = !expanded },

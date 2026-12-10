@@ -60,7 +60,7 @@ fun Modifier.finchEnter(
     // 没显式给序号就从当层 [FinchEnterScope] 领一个（领不到 = 0，一起出现）
     val slot = LocalFinchEnterSlot.current
     // remember 只算一次：卡片自己什么时候领的号就定下来了，不会因为重组而变
-    val effectiveOrder = order ?: remember(slot) { slot?.next() ?: 0 }
+    val effectiveOrder = remember(slot) { resolveEnterOrder(order, slot) }
 
     var shown by remember { mutableStateOf(false) }
     // translationY 的单位是像素，所以要按当前密度换算，不能写死 dp 数值
@@ -118,6 +118,19 @@ class FinchEnterSlots {
     /** 领号；不在首帧批次里就返回 0（后来的卡片不排队，免得滚到后面延迟越来越大） */
     internal fun next(): Int = if (bursting) counter++ else 0
 }
+
+/**
+ * 解析一张卡片最终用第几号出场（纯函数，单测直接调）。
+ *
+ * - 调用方显式给了序号 → 就用它，且**不消耗**作用域名额；
+ * - 否则向外层作用域领一个；没有作用域 → 0（一起出现）。
+ *
+ * 这条链上踩过两次坑，所以单独抽出来测：`FinchCard` 曾把 null 补成 0
+ * （把作用域发的号吞掉，整页一起弹出），`FinchCollapsibleGroup` 曾把
+ * null 当成「不加动画」（设置页干脆没进场）。
+ */
+internal fun resolveEnterOrder(explicit: Int?, slot: FinchEnterSlots?): Int =
+    explicit ?: slot?.next() ?: 0
 
 /** 序号上限对应的延迟：超过 [MAX_STAGGER] 就不再往后排 */
 internal fun staggerIndex(raw: Int): Int = raw.coerceIn(0, MAX_STAGGER)

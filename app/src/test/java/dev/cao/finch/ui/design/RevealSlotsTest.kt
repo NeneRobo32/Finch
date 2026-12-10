@@ -35,4 +35,30 @@ class RevealSlotsTest {
         assertEquals(3, staggerIndex(3))
         assertEquals(0, staggerIndex(-1))
     }
+
+    @Test
+    fun `容器不写序号时由作用域发号`() {
+        // 回归：FinchCard 曾写 order = enterOrder ?: 0，把作用域发的号吞成 0，
+        // 于是总结页所有卡片仍是一起弹出；FinchCollapsibleGroup 更狠，
+        // 序号为 null 时压根不加 finchEnter，设置页直接没了进场动画。
+        val slots = FinchEnterSlots()
+        assertEquals(0, resolveEnterOrder(null, slots))
+        assertEquals(1, resolveEnterOrder(null, slots))
+        assertEquals(2, resolveEnterOrder(null, slots))
+    }
+
+    @Test
+    fun `显式序号优先且不占名额`() {
+        val slots = FinchEnterSlots()
+        assertEquals(5, resolveEnterOrder(5, slots))
+        // 显式给了序号就不该消耗作用域的名额
+        assertEquals(0, resolveEnterOrder(null, slots))
+    }
+
+    @Test
+    fun `没有作用域时退回零`() {
+        // 列表滚动、弹层这类没有包装的场景：不能抛，也不该排队
+        assertEquals(0, resolveEnterOrder(null, null))
+        assertEquals(7, resolveEnterOrder(7, null))
+    }
 }
