@@ -74,6 +74,7 @@ import dev.cao.finch.data.PlatformTotal
 import dev.cao.finch.data.TopGameRow
 import dev.cao.finch.ui.design.FinchCard
 import dev.cao.finch.ui.design.FinchChip
+import dev.cao.finch.ui.design.FinchEnterScope
 import dev.cao.finch.ui.design.FinchHeader
 import dev.cao.finch.ui.design.FinchIconButton
 import dev.cao.finch.ui.design.FinchInsetDivider
@@ -214,6 +215,8 @@ fun StatsScreen(viewModel: FinchViewModel) {
     // 配置感知的资源读取：不在 LaunchedEffect 里用 LocalContext.getString（Configuration 变化会拿到旧值）
     val shareChooserTitle = stringResource(dev.cao.finch.R.string.share_chooser_title)
 
+    // 首屏这批卡片依次浮现；往下滚出来的卡片不排队（作用域只管首帧那一批组合）
+    FinchEnterScope {
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
@@ -340,6 +343,7 @@ fun StatsScreen(viewModel: FinchViewModel) {
                 )
             }
         }
+    }
     }
 
     // 审查 B4：点标题打开的期数选择；选完立即生效并关闭

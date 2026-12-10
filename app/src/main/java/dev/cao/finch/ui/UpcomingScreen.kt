@@ -58,6 +58,7 @@ import dev.cao.finch.ui.design.FinchButton
 import dev.cao.finch.ui.design.FinchButtonVariant
 import dev.cao.finch.ui.design.FinchChip
 import dev.cao.finch.ui.design.FinchEmptyState
+import dev.cao.finch.ui.design.FinchEnterScope
 import dev.cao.finch.ui.design.FinchHeader
 import dev.cao.finch.ui.design.FinchIconButton
 import dev.cao.finch.ui.design.FinchLoading
@@ -231,6 +232,8 @@ fun UpcomingScreen(upcomingViewModel: UpcomingViewModel = viewModel()) {
                         }
                     }
 
+                    // 首屏这批条目依次浮现；往下滚出来的不排队
+                    FinchEnterScope {
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
                         verticalArrangement = Arrangement.spacedBy(FinchSpace.md),
@@ -300,6 +303,7 @@ fun UpcomingScreen(upcomingViewModel: UpcomingViewModel = viewModel()) {
                                 }
                             }
                         }
+                    }
                     }
                 }
             }

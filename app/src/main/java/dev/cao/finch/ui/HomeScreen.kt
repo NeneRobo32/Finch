@@ -69,6 +69,7 @@ import dev.cao.finch.ui.design.FinchButtonVariant
 import dev.cao.finch.ui.design.FinchDropdownItem
 import dev.cao.finch.ui.design.FinchDropdownMenu
 import dev.cao.finch.ui.design.FinchEmptyState
+import dev.cao.finch.ui.design.FinchEnterScope
 import dev.cao.finch.ui.design.FinchFab
 import dev.cao.finch.ui.design.FinchHeader
 import dev.cao.finch.ui.design.FinchIconButton
@@ -359,6 +360,8 @@ private fun HomeLibrary(
                     )
                 }
             } else {
+                // 首屏这几块（页头 / hero / 筛选 / 首批卡片）依次浮现
+                FinchEnterScope {
                 LazyColumn(
                     state = listState,
                     modifier = Modifier
@@ -522,6 +525,7 @@ private fun HomeLibrary(
                             onDelete = { onDelete(game.id) },
                         )
                     }
+                }
                 }
             }
         }

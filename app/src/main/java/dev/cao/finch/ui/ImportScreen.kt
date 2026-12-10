@@ -45,6 +45,7 @@ import dev.cao.finch.ui.design.FinchButtonVariant
 import dev.cao.finch.ui.design.FinchCard
 import dev.cao.finch.ui.design.FinchChip
 import dev.cao.finch.ui.design.FinchCollapsibleGroup
+import dev.cao.finch.ui.design.FinchEnterScope
 import dev.cao.finch.ui.design.FinchHeader
 import dev.cao.finch.ui.design.FinchInsetDivider
 import dev.cao.finch.ui.design.FinchListRow
@@ -108,6 +109,9 @@ fun ImportScreen(
             )
 
             Spacer(Modifier.height(FinchSpace.md))
+            // 设置页各分组自动错开进场（以前是手写 enterOrder = 0..5，
+            // 别的页没有这套序号，于是只有设置页一张张浮现）
+            FinchEnterScope {
             // ============ 外观 ============
             if (themeState != null) {
                 FinchCollapsibleGroup(
@@ -116,7 +120,6 @@ fun ImportScreen(
                     summary = finchThemeState?.theme?.label,
                     icon = Icons.Filled.Palette,
                     initiallyExpanded = false,
-                    enterOrder = 0,
                 ) {
                     FinchCard {
                         Text(
@@ -194,7 +197,6 @@ fun ImportScreen(
                 title = "数据同步",
                 subtitle = "Steam / PlayStation / Switch 与手动补录",
                 icon = Icons.Filled.Computer,
-                enterOrder = 1,
             ) {
                 // ---- Steam ----
                 FinchCard(
@@ -332,7 +334,6 @@ fun ImportScreen(
                 title = "时长目标",
                 subtitle = "每月 / 每年想玩多少小时",
                 icon = Icons.Filled.Flag,
-                enterOrder = 2,
             ) {
                 GoalCard()
             }
@@ -343,7 +344,6 @@ fun ImportScreen(
                 title = "数据安全",
                 subtitle = "备份、恢复与自动备份",
                 icon = Icons.Filled.Backup,
-                enterOrder = 3,
             ) {
                 BackupCard(importViewModel)
 
@@ -358,7 +358,6 @@ fun ImportScreen(
                 subtitle = "可能更耗电、可能不稳定，随时可以关掉",
                 summary = if (glassState?.enabled == true || trophyCelebration) "已启用" else "关闭",
                 icon = Icons.Filled.AutoAwesome,
-                enterOrder = 4,
             ) {
                 FinchCard {
                     Row(
@@ -451,7 +450,6 @@ fun ImportScreen(
                 title = "关于",
                 subtitle = "版本与更新",
                 icon = Icons.Filled.SystemUpdate,
-                enterOrder = 5,
             ) {
                 UpdateCard(importViewModel)
                 FinchInsetDivider()
@@ -469,6 +467,7 @@ fun ImportScreen(
                     onClick = { showGallery = true },
                 )
             }
+            } // FinchEnterScope
 
             Spacer(Modifier.height(FinchSpace.xl))
             Text(

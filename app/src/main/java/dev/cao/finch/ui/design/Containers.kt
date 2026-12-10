@@ -103,6 +103,8 @@ fun FinchCard(
         ),
         style = style,
     ) {
+        // 卡片内部算同一张：里面的 StatTile / 小卡不再各自排队（那是「慢动作排练」）
+        FinchEnterGrouped {
         Column(Modifier.padding(contentPadding)) {
             if (title != null) {
                 Row(
@@ -146,6 +148,7 @@ fun FinchCard(
                 Spacer(Modifier.height(FinchSpace.md))
             }
             content()
+        }
         }
     }
 }
@@ -216,7 +219,8 @@ fun FinchStatTile(
     value: String,
     modifier: Modifier = Modifier,
     style: GlassStyle = GlassStyle.Tile,
-    enterOrder: Int = 0,
+    /** 显式序号（三格并排这类「自己就是一组」的场景）；不传则由外层 [FinchEnterScope] 发号 */
+    enterOrder: Int? = null,
     animateIn: Boolean = true,
 ) {
     GlassSurface(
@@ -262,6 +266,7 @@ fun FinchListRow(
     animateIn: Boolean = false,
 ) {
     val animated = if (animateIn) {
+        // 行默认不参与错开：一行行地排队像卡顿。显式传了序号才跟外层一起排。
         modifier.then(Modifier.finchEnter(order = enterOrder ?: 0))
     } else {
         modifier
@@ -408,6 +413,8 @@ fun FinchDialog(
                     LocalFinchBackdrop provides null,
                     LocalGlassEnabled provides false,
                 ) {
+                    // 弹层整块算外层的一个槽位，内部不再逐张排队
+                    FinchEnterGrouped {
                     Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                     if (subtitle != null) {
                         Spacer(Modifier.height(FinchSpace.xs))
@@ -445,6 +452,7 @@ fun FinchDialog(
                                 enabled = confirmEnabled,
                             )
                         }
+                    }
                     }
                 }
             }
@@ -511,26 +519,29 @@ fun FinchSheet(
                 LocalFinchBackdrop provides null,
                 LocalGlassEnabled provides false,
             ) {
-                Box(
-                    Modifier
-                        .align(Alignment.CenterHorizontally)
-                        .width(40.dp)
-                        .height(4.dp)
-                        .clip(FinchShapes.pill)
-                        .background(glass.edge.copy(alpha = 0.6f)),
-                )
-                Spacer(Modifier.height(FinchSpace.xl))
-                Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                if (subtitle != null) {
-                    Spacer(Modifier.height(FinchSpace.xs))
-                    Text(
-                        subtitle,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                // 弹层整块算外层的一个槽位，内部不再逐张排队
+                FinchEnterGrouped {
+                    Box(
+                        Modifier
+                            .align(Alignment.CenterHorizontally)
+                            .width(40.dp)
+                            .height(4.dp)
+                            .clip(FinchShapes.pill)
+                            .background(glass.edge.copy(alpha = 0.6f)),
                     )
+                    Spacer(Modifier.height(FinchSpace.xl))
+                    Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                    if (subtitle != null) {
+                        Spacer(Modifier.height(FinchSpace.xs))
+                        Text(
+                            subtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Spacer(Modifier.height(FinchSpace.lg))
+                    content()
                 }
-                Spacer(Modifier.height(FinchSpace.lg))
-                content()
             }
         }
     }
@@ -725,13 +736,17 @@ fun FinchCollapsibleGroup(
             exit = shrinkVertically(FinchMotion.settle()) +
                 fadeOut(tween(FinchMotion.ms(FinchMotion.BASE_COLLAPSE))),
         ) {
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(top = FinchSpace.md),
-                verticalArrangement = Arrangement.spacedBy(FinchSpace.md),
-                content = content,
-            )
+            // 组内内容不再各自排队进场：展开本身已有高度 + 淡入补间，
+            // 再叠一层逐张浮现就成了「慢动作排练」，和页面上其它卡片不是一个节奏。
+            FinchEnterGrouped {
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(top = FinchSpace.md),
+                    verticalArrangement = Arrangement.spacedBy(FinchSpace.md),
+                    content = content,
+                )
+            }
         }
     }
 }

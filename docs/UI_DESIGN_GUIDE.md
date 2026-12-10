@@ -70,8 +70,16 @@
 
 **必须**：
 - **时长不写死毫秒**：一律 `tween(FinchMotion.ms(FinchMotion.BASE_*))`；需要新节奏先加 `BASE_*` 再引用。
+- **整页铺开的内容套一次 `FinchEnterScope`**，错开序号由组件树自动发号，不要手写 `enterOrder`。
+  逐张浮现是**全 App 统一**的进场语言，不是某一页的私有实现（2026-12 修正：此前只有设置页
+  写了序号，别的页整批同时弹出）。
 - 按压反馈一律走 `finchClickable`（ripple + 0.97 缩放），不自绘 `scaleClickable`。
 - 列表卡片入场走 `finchEnter()`；滚动新入视野的项 `order = 0` 不错开（依次出现再加延迟像卡顿，见 `GameRowCard` 注释）。
+- **容器把内部折叠成一个槽位**：`FinchCard` / `FinchCollapsibleGroup` / `FinchDialog` / `FinchSheet`
+  内部自动 `FinchEnterGrouped`，卡里的三格统计、分组里的卡片跟随外层一起出现——
+  再细分就成了「慢动作排练」，不是进场。
+- `FinchEnterScope` 只给**首帧那一批**发号；之后组合出来的（滚动、异步数据）拿 0 不排队。
+  直接套在 `LazyColumn { }` 的 body 里是编译错误（那是 LazyListScope），要套在 `LazyColumn` 外层。
 - **禁止 `rememberInfiniteTransition`**（全项目目前 0 处，保持）。
 - `liquid/` 包内的自定义 spring/tween 是 Liquid 控件**专属手感**，放行不动。
 

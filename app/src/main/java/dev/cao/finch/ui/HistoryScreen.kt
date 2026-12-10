@@ -42,6 +42,7 @@ import dev.cao.finch.data.SessionWithGame
 import dev.cao.finch.ui.design.FinchBadge
 import dev.cao.finch.ui.design.FinchConfirmDialog
 import dev.cao.finch.ui.design.FinchEmptyState
+import dev.cao.finch.ui.design.FinchEnterScope
 import dev.cao.finch.ui.design.FinchHeader
 import dev.cao.finch.ui.design.FinchIconButton
 import dev.cao.finch.ui.design.FinchMotion
@@ -110,6 +111,8 @@ fun HistoryScreen(viewModel: FinchViewModel) {
                 )
             }
         } else {
+            // 首屏那几条记录依次浮现；往下滚出来的行不排队
+            FinchEnterScope {
             LazyColumn(
                 verticalArrangement = Arrangement.spacedBy(FinchSpace.sm),
                 contentPadding = PaddingValues(bottom = FinchSpace.bottomBarClearance),
@@ -132,6 +135,7 @@ fun HistoryScreen(viewModel: FinchViewModel) {
                         )
                     }
                 }
+            }
             }
         }
     }
