@@ -4,9 +4,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -134,10 +132,14 @@ internal fun HeroTotalCard(totalMs: Long, prevMs: Long, steamMin: Long, mode: St
             AnimatedContent(
                 targetState = TimeFormatter.hoursMinutes(Duration.ofMillis(totalMs)),
                 transitionSpec = {
-                    (fadeIn(animationSpec = tween(220)) + scaleIn(
-                        animationSpec = spring(Spring.DampingRatioMediumBouncy, Spring.StiffnessMedium),
+                    (fadeIn(animationSpec = tween(FinchMotion.ms(FinchMotion.BASE_EXPAND))) + scaleIn(
+                        // 走 pop()：刚度跟着动画速度档位缩放，否则换到「快速」档时
+                        // 数字还是慢悠悠地弹，和同屏其他动效脱节
+                        animationSpec = FinchMotion.pop(),
                         initialScale = 0.86f,
-                    )) togetherWith fadeOut(animationSpec = tween(120))
+                    )) togetherWith fadeOut(
+                        animationSpec = tween(FinchMotion.ms(FinchMotion.BASE_FADE_OUT)),
+                    )
                 },
                 label = "heroTotal",
             ) { txt ->
@@ -409,11 +411,11 @@ internal fun TopGamesCard(
             enter = expandVertically(
                 animationSpec = FinchMotion.settle(),
                 expandFrom = Alignment.Top,
-            ) + fadeIn(animationSpec = tween(180)),
+            ) + fadeIn(animationSpec = tween(FinchMotion.ms(FinchMotion.BASE_FADE_IN))),
             exit = shrinkVertically(
                 animationSpec = FinchMotion.settle(),
                 shrinkTowards = Alignment.Top,
-            ) + fadeOut(animationSpec = tween(120)),
+            ) + fadeOut(animationSpec = tween(FinchMotion.ms(FinchMotion.BASE_FADE_OUT))),
             label = "rankWeekSwitcher",
         ) {
             Column {
@@ -432,9 +434,16 @@ internal fun TopGamesCard(
             // 只让「列表内容 + 口径」驱动过渡：换周时那一周的数据要等查询回来才到，
             // 过渡正好落在数据到达那一刻，只播一次。
             transitionSpec = {
-                (fadeIn(animationSpec = tween(200)) +
-                    slideInVertically(animationSpec = tween(260, easing = FastOutSlowInEasing)) { h -> h / 16 })
-                    .togetherWith(fadeOut(animationSpec = tween(120)))
+                (fadeIn(animationSpec = tween(FinchMotion.ms(FinchMotion.BASE_PAGE_SLIDE))) +
+                    slideInVertically(
+                        animationSpec = tween(
+                            FinchMotion.ms(FinchMotion.BASE_EMPHASIS),
+                            easing = FastOutSlowInEasing,
+                        ),
+                    ) { h -> h / 16 })
+                    .togetherWith(
+                        fadeOut(animationSpec = tween(FinchMotion.ms(FinchMotion.BASE_FADE_OUT))),
+                    )
                     .using(SizeTransform(clip = false) { _, _ -> FinchMotion.settle() })
             },
             label = "rankContent",

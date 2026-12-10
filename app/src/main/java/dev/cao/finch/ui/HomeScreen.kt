@@ -72,6 +72,7 @@ import dev.cao.finch.ui.design.FinchEmptyState
 import dev.cao.finch.ui.design.FinchFab
 import dev.cao.finch.ui.design.FinchHeader
 import dev.cao.finch.ui.design.FinchIconButton
+import dev.cao.finch.ui.design.FinchMotion
 import dev.cao.finch.ui.design.FinchSegmented
 import dev.cao.finch.ui.design.FinchSheet
 import dev.cao.finch.ui.design.FinchSnackbarHost
@@ -194,8 +195,12 @@ fun HomeScreen(
                     animationSpec = dev.cao.finch.ui.design.FinchMotion.pageOffset(),
                     initialOffsetX = { it / 8 },
                 )) togetherWith
-                    (fadeOut(androidx.compose.animation.core.tween(140)) + slideOutHorizontally(
-                        animationSpec = androidx.compose.animation.core.tween(200),
+                    (fadeOut(androidx.compose.animation.core.tween(
+                        FinchMotion.ms(FinchMotion.BASE_FADE_OUT),
+                    )) + slideOutHorizontally(
+                        animationSpec = androidx.compose.animation.core.tween(
+                            FinchMotion.ms(FinchMotion.BASE_PAGE_SLIDE),
+                        ),
                         targetOffsetX = { -it / 16 },
                     ))
             } else {
@@ -203,8 +208,12 @@ fun HomeScreen(
                     animationSpec = dev.cao.finch.ui.design.FinchMotion.pageOffset(),
                     initialOffsetX = { -it / 8 },
                 )) togetherWith
-                    (fadeOut(androidx.compose.animation.core.tween(140)) + slideOutHorizontally(
-                        animationSpec = androidx.compose.animation.core.tween(200),
+                    (fadeOut(androidx.compose.animation.core.tween(
+                        FinchMotion.ms(FinchMotion.BASE_FADE_OUT),
+                    )) + slideOutHorizontally(
+                        animationSpec = androidx.compose.animation.core.tween(
+                            FinchMotion.ms(FinchMotion.BASE_PAGE_SLIDE),
+                        ),
                         targetOffsetX = { it / 16 },
                     ))
             }

@@ -9,7 +9,9 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.graphics.graphicsLayer
@@ -50,31 +52,86 @@ object FinchSpace {
 
 /**
  * 动效口径（Material 3 Expressive 思路）：
- * - press：按下即收紧，抬起 200ms 内回弹，不抢注意力；
+ * - press：按下即收紧，抬起回弹，不抢注意力；
  * - enter：列表/卡片入场，轻微过冲；
  * - page：页面级转场，几乎不过冲，避免晕；
  * - settle：数值/尺寸变化，快速到位；
  * - bouncy：强调时刻（计时中、通关彩带前的 hero）才用。
+ *
+ * 2026-12 统一节奏：所有档位都读 [current]（设置 → 实验性功能 → 动画速度）。
+ * 弹簧的刚度按档位线性放大，
+ * 淡入淡出/尺寸补间这类**时长型**动效一律走 [ms]，不再在屏幕里散写 tween(160) 之类字面量。
+ * 换档位只改倍率，各处的相对快慢关系保持不变，所以「优雅」下整页是同一套呼吸，
+ * 而不是只有设置页好看。
  */
 object FinchMotion {
+    /**
+     * 当前档位，默认「优雅」（预览画廊、单元测试没初始化时也是一套自洽的手感，
+     * 不会退化成 0 时长）。底层是 snapshot state：设置页切换档位后，
+     * 所有读过它的可组合项都会重组，立刻换上新节奏，不需要重启页面。
+     *
+     * 初值由 MainActivity 在 setContent 之前从 SettingsStore 写入（不在组合期写入，
+     * 避免「组合中写状态」引发的额外重组）。
+     */
+    var current: FinchAnimationSpeed by mutableStateOf(FinchAnimationSpeed.ELEGANT)
+
+    /** 基准毫秒 → 当前档位毫秒（唯一换算入口，见 [scaledMillis]） */
+    fun ms(baseMs: Int): Int = scaledMillis(baseMs, current)
+
+    /** 弹簧刚度按档位缩放：倍率越小越「快」 */
+    private fun stiffness(base: Float): Float = base / current.timeScale
+
     fun <T> press(): FiniteAnimationSpec<T> =
-        spring(dampingRatio = 0.78f, stiffness = 900f)
+        spring(dampingRatio = 0.78f, stiffness = stiffness(900f))
 
     fun <T> enter(): FiniteAnimationSpec<T> =
-        spring(dampingRatio = 0.88f, stiffness = 480f, visibilityThreshold = null)
+        spring(dampingRatio = 0.88f, stiffness = stiffness(480f), visibilityThreshold = null)
 
     fun <T> page(): FiniteAnimationSpec<T> =
-        spring(dampingRatio = 0.9f, stiffness = 360f, visibilityThreshold = null)
+        spring(dampingRatio = 0.9f, stiffness = stiffness(360f), visibilityThreshold = null)
 
     fun <T> settle(): FiniteAnimationSpec<T> =
-        spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow)
+        spring(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = stiffness(Spring.StiffnessMediumLow),
+        )
 
     fun <T> bouncy(): FiniteAnimationSpec<T> =
-        spring(dampingRatio = 0.6f, stiffness = 260f, visibilityThreshold = null)
+        spring(dampingRatio = 0.6f, stiffness = stiffness(260f), visibilityThreshold = null)
+
+    /** 带一点俏皮过冲的短弹：数字换值、封面放大到位这类「咔」一下就结束的变化 */
+    fun <T> pop(): FiniteAnimationSpec<T> =
+        spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = stiffness(Spring.StiffnessMedium),
+        )
 
     /** IntOffset 页面转场用（spring 的 visibilityThreshold 对 IntOffset 无意义，置空） */
     fun pageOffset(): FiniteAnimationSpec<androidx.compose.ui.unit.IntOffset> =
-        spring(dampingRatio = 0.9f, stiffness = 360f, visibilityThreshold = null)
+        spring(dampingRatio = 0.9f, stiffness = stiffness(360f), visibilityThreshold = null)
+
+    // ---- 时长型动效的基准表（屏幕里一律写 FinchMotion.ms(BASE_*)，不写死毫秒）----
+
+    /** 折叠分组展开：主力动效，撑起「别的地方都太快」的那一档 */
+    const val BASE_EXPAND = 220
+
+    /** 折叠分组收起：比展开略快，收是「让开」不是「表演」 */
+    const val BASE_COLLAPSE = 170
+
+    /** 淡入（与位移/尺寸同屏时用，比位移略快） */
+    const val BASE_FADE_IN = 180
+
+    /** 淡出 */
+    const val BASE_FADE_OUT = 130
+
+    /** 页面转场：退出侧位移 */
+    const val BASE_PAGE_OUT = 220
+
+    /** 页面转场：内容位移（详情页横滑等） */
+    const val BASE_PAGE_SLIDE = 200
+
+    /** 强调型进场（数字翻动、榜单换周） */
+    const val BASE_EMPHASIS = 260
 }
 
 /**

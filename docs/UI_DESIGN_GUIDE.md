@@ -44,21 +44,40 @@
 
 ### 2.2 动效 —— `FinchMotion`
 
-| Token | 阻尼/刚度 | 时长 | 用途 |
-|---|---|---|---|
-| `press` | 0.78 / 900 | — | 按压缩放（`finchClickable` 内置，scale 0.97） |
-| `enter` | 0.88 / 480 | — | 卡片 / 区块入场（`Modifier.finchEnter()`） |
-| `page` | 0.9 / 360 | — | 页面级滑动（pageOffset） |
-| `settle` | NoBouncy / MediumLow | — | 需要稳定落位的滑动 |
-| `bouncy` | 0.6 / 260 | — | 俏皮回弹，**只在刻意强调时用** |
+**2026-12 起所有动效都过一个速度倍率**（`FinchAnimationSpeed`，设置 → 实验性功能 → 动画速度）：
+`优雅` = 倍率 1.0（基准，默认），`快速` = 0.6。弹簧刚度 `base / timeScale`，
+时长型动效统一走 `FinchMotion.ms(BASE_*)`，所以换档位是整体快慢，各处的相对节奏不变。
+
+| Token | 阻尼/刚度（优雅档） | 用途 |
+|---|---|---|
+| `press` | 0.78 / 900 | 按压缩放（`finchClickable` 内置，scale 0.97） |
+| `enter` | 0.88 / 480 | 卡片 / 区块入场（`Modifier.finchEnter()`） |
+| `page` | 0.9 / 360 | 页面级滑动（pageOffset） |
+| `settle` | NoBouncy / MediumLow | 需要稳定落位的滑动 |
+| `bouncy` | 0.6 / 260 | 俏皮回弹，**只在刻意强调时用** |
+
+| 时长基准 | 值（优雅档） | 用途 |
+|---|---|---|
+| `BASE_EXPAND` | 220ms | 折叠分组展开（主力动效） |
+| `BASE_COLLAPSE` | 170ms | 折叠分组收起 |
+| `BASE_FADE_IN` | 180ms | 淡入 |
+| `BASE_FADE_OUT` | 130ms | 淡出 |
+| `BASE_PAGE_OUT` | 220ms | 页面转场退出侧位移 |
+| `BASE_PAGE_SLIDE` | 200ms | 页面转场内容位移 |
+| `BASE_EMPHASIS` | 260ms | 数字翻动、榜单换周 |
+
+`scaledMillis()` 兜底 `MIN_MOTION_MS = 40`：再快也不能是 0ms，否则动效直接消失。
 
 **必须**：
+- **时长不写死毫秒**：一律 `tween(FinchMotion.ms(FinchMotion.BASE_*))`；需要新节奏先加 `BASE_*` 再引用。
 - 按压反馈一律走 `finchClickable`（ripple + 0.97 缩放），不自绘 `scaleClickable`。
 - 列表卡片入场走 `finchEnter()`；滚动新入视野的项 `order = 0` 不错开（依次出现再加延迟像卡顿，见 `GameRowCard` 注释）。
 - **禁止 `rememberInfiniteTransition`**（全项目目前 0 处，保持）。
 - `liquid/` 包内的自定义 spring/tween 是 Liquid 控件**专属手感**，放行不动。
 
 **建议**：`dampingRatio` 只允许上表五档；新增档位先加进 `FinchMotion` 再引用。
+**禁止**在屏幕里直接调 `FinchMotion.current = …`：档位只有一个写入点（MainActivity 的
+`rememberAnimationSpeedState`），其他代码只读。
 
 **按压反馈三要素**（2026-11-13 第二次修订，先例见 `ui/liquid/LiquidButton.kt`）：
 - **提亮**：按下时玻璃表面随 pressProgress 提亮（表面叠白 ~0.14α）。短暂点击也必须可感知——「只有长按才有反馈」一律视为缺陷。

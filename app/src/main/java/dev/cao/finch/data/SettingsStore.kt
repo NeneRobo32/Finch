@@ -100,6 +100,15 @@ class SettingsStore(context: Context) {
         set(value) = sp.edit().putBoolean(KEY_EXPERIMENTAL_GLASS, value).apply()
 
     /**
+     * 动画速度（v0.31，默认「优雅」）：
+     * 之前动效没有统一口径——设置页折叠展开铺得开、别处转场却一晃就没了。
+     * 现在只有一起快慢的倍率，落盘用稳定 key（elegant / fast），改名不影响老用户。
+     */
+    var animationSpeed: String
+        get() = sp.getString(KEY_ANIMATION_SPEED, ANIMATION_ELEGANT) ?: ANIMATION_ELEGANT
+        set(value) = sp.edit().putString(KEY_ANIMATION_SPEED, value).apply()
+
+    /**
      * 背景样式（v0.21）：aurora = 主题氛围光（默认）、ps5 = 粒子星空、custom = 自定义图片。
      * 背景是玻璃的采样源，换背景等于换玻璃下面透出来的东西。
      */
@@ -237,6 +246,7 @@ class SettingsStore(context: Context) {
         private const val KEY_THEME_MODE = "theme_mode"
         private const val KEY_FINCH_THEME = "finch_theme"
         private const val KEY_EXPERIMENTAL_GLASS = "experimental_glass_enabled"
+        private const val KEY_ANIMATION_SPEED = "animation_speed"
         private const val KEY_BACKGROUND_STYLE = "background_style"
         private const val KEY_BACKGROUND_IMAGE = "background_image_path"
         private const val KEY_TROPHY_CELEBRATION = "trophy_celebration_enabled"
@@ -249,6 +259,8 @@ class SettingsStore(context: Context) {
         private const val KEY_MONTH_GOAL = "month_goal_min"
         private const val KEY_YEAR_GOAL = "year_goal_min"
         const val DEFAULT_BASE = "https://api.steampowered.com"
+        const val ANIMATION_ELEGANT = "elegant"
+        const val ANIMATION_FAST = "fast"
         const val THEME_SYSTEM = "system"
         const val THEME_LIGHT = "light"
         const val THEME_DARK = "dark"

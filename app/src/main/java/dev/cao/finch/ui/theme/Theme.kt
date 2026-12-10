@@ -10,6 +10,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
+import dev.cao.finch.ui.design.FinchAnimationSpeed
 
 /** 亮/暗模式（存 SettingsStore，字符串：system/light/dark） */
 enum class ThemeMode { SYSTEM, LIGHT, DARK }
@@ -83,6 +84,35 @@ fun rememberGlassState(
     save: (Boolean) -> Unit,
 ): GlassState =
     androidx.compose.runtime.remember { GlassState(current, save) }
+
+// ============ 动画速度 ============
+
+/**
+ * 可观察的动画速度档位：从 SettingsStore 初始化，切换时既回存又改写
+ * [dev.cao.finch.ui.design.FinchMotion.current]，所以设置页点一下，
+ * 全 App 的展开/转场/回弹当场换节奏，不用重启。
+ * 与 [GlassState] 同构，只是值换成枚举。
+ */
+class AnimationSpeedState(
+    initial: FinchAnimationSpeed,
+    private val save: (FinchAnimationSpeed) -> Unit,
+) {
+    var speed by mutableStateOf(initial)
+        private set
+
+    fun set(new: FinchAnimationSpeed) {
+        if (speed == new) return
+        speed = new
+        save(new)
+    }
+}
+
+@Composable
+fun rememberAnimationSpeedState(
+    current: FinchAnimationSpeed,
+    save: (FinchAnimationSpeed) -> Unit,
+): AnimationSpeedState =
+    androidx.compose.runtime.remember { AnimationSpeedState(current, save) }
 
 // ============ 背景样式 ============
 

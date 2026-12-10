@@ -17,12 +17,15 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
 import dev.cao.finch.data.SettingsStore
 import dev.cao.finch.ui.FinchAppScaffold
+import dev.cao.finch.ui.design.FinchAnimationSpeed
+import dev.cao.finch.ui.design.FinchMotion
 import dev.cao.finch.ui.theme.BackgroundState
 import dev.cao.finch.ui.theme.BackgroundStyle
 import dev.cao.finch.ui.theme.FinchTheme
 import dev.cao.finch.ui.theme.FinchThemeState
 import dev.cao.finch.ui.theme.GlassState
 import dev.cao.finch.ui.theme.ThemeMode
+import dev.cao.finch.ui.theme.rememberAnimationSpeedState
 import dev.cao.finch.ui.theme.rememberBackgroundState
 import dev.cao.finch.ui.theme.rememberFinchThemeState
 import dev.cao.finch.ui.theme.rememberGlassState
@@ -45,6 +48,9 @@ class MainActivity : ComponentActivity() {
             ),
         )
         val store = (application as FinchApp).settings
+        // 动画速度是全局动效口径（FinchMotion 读它换倍率），首帧之前就位，
+        // 否则首屏会先按默认「优雅」播一遍再被设置值改掉，看着像抽了一下。
+        FinchMotion.current = FinchAnimationSpeed.fromPersist(store.animationSpeed)
         dev.cao.finch.widget.FinchWidgetSync.update(this)
         // widget 点击直达游戏详情：读取并消费 extra（消费后进程重建/重组不会反复跳转）；
         // Activity 已存在时走 onNewIntent 分发（addOnNewIntentListener，不覆写 onNewIntent）
@@ -97,6 +103,15 @@ private fun AppRoot(store: SettingsStore, initialGameId: Long? = null) {
         current = store.experimentalGlassEnabled,
         save = { store.experimentalGlassEnabled = it },
     )
+    // 动画速度（v0.31）：全局口径，落盘后立刻改写 FinchMotion 的倍率
+    val animationSpeedState = rememberAnimationSpeedState(
+        current = FinchAnimationSpeed.fromPersist(store.animationSpeed),
+        save = {
+            store.animationSpeed = it.persistKey
+            // 写入即生效：FinchMotion 是 snapshot state，所有读过它的界面立即换节奏
+            FinchMotion.current = it
+        },
+    )
     // 背景：玻璃的采样源。默认氛围光，可换成自定义图片或粒子星空
     val backgroundState = rememberBackgroundState(
         currentStyle = BackgroundStyle.fromPersist(store.backgroundStyle),
@@ -130,6 +145,7 @@ private fun AppRoot(store: SettingsStore, initialGameId: Long? = null) {
             themeState = themeState,
             finchThemeState = finchThemeState,
             glassState = glassState,
+            animationSpeedState = animationSpeedState,
             backgroundState = backgroundState,
             initialGameId = initialGameId,
         )

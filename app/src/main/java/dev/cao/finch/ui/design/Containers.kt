@@ -718,8 +718,12 @@ fun FinchCollapsibleGroup(
         }
         AnimatedVisibility(
             visible = expanded,
-            enter = expandVertically(FinchMotion.enter()) + fadeIn(tween(160)),
-            exit = shrinkVertically(FinchMotion.settle()) + fadeOut(tween(90)),
+            // 展开是这套 UI 的「主角动效」：高度补间比淡入慢一档，卡片是铺开而不是闪出来，
+            // 两个时长都走 FinchMotion.ms，跟随设置里的动画速度整体快慢
+            enter = expandVertically(FinchMotion.enter()) +
+                fadeIn(tween(FinchMotion.ms(FinchMotion.BASE_EXPAND))),
+            exit = shrinkVertically(FinchMotion.settle()) +
+                fadeOut(tween(FinchMotion.ms(FinchMotion.BASE_COLLAPSE))),
         ) {
             Column(
                 Modifier

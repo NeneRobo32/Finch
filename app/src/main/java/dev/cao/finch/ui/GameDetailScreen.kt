@@ -1,8 +1,6 @@
 package dev.cao.finch.ui
 
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -32,6 +30,7 @@ import dev.cao.finch.data.GameStatsRow
 import dev.cao.finch.data.PlaySession
 import dev.cao.finch.timer.TimerServiceBridge
 import dev.cao.finch.ui.design.FinchConfirmDialog
+import dev.cao.finch.ui.design.FinchMotion
 import dev.cao.finch.ui.design.FinchSpace
 import dev.cao.finch.ui.gamedetail.ConfettiOverlay
 import dev.cao.finch.ui.gamedetail.HltbAuto
@@ -120,7 +119,8 @@ fun GameDetailScreen(
 
     val coverAnim = remember { Animatable(0.97f) }
     LaunchedEffect(Unit) {
-        coverAnim.animateTo(1f, spring(Spring.DampingRatioNoBouncy, Spring.StiffnessMediumLow))
+        // 封面轻微放大到位：走 settle 档位，跟随设置里的动画速度
+        coverAnim.animateTo(1f, FinchMotion.settle())
     }
 
     // 详情页封面顶到状态栏：浅色主题下把状态栏图标临时切成白色，

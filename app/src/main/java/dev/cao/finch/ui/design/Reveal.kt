@@ -44,9 +44,12 @@ fun Modifier.finchEnter(
     val enterOffsetPx = with(LocalDensity.current) { ENTER_OFFSET_Dp.dp.toPx() }
     // 从透明态起步：进入组合后立刻置位，由 animateFloatAsState 补间到终态。
     // 延迟写在协程里而不是动画 spec 里，这样被打断时也不会停在半透明。
+    // 错开延迟也跟随动画速度档位：快速档下 60ms×10 的排队会显得拖沓，
+    // 档位本来就是「整体快慢」，不该只快动画、不错开。
+    val scaledStep = FinchMotion.ms(step.toInt())
     LaunchedEffect(Unit) {
         val index = order.coerceIn(0, MAX_STAGGER)
-        if (index > 0) delay(index * step)
+        if (index > 0) delay(index * scaledStep.toLong())
         shown = true
     }
 

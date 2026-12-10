@@ -39,6 +39,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import dev.cao.finch.ui.design.FinchAnimationSpeed
 import dev.cao.finch.ui.design.FinchButton
 import dev.cao.finch.ui.design.FinchButtonVariant
 import dev.cao.finch.ui.design.FinchCard
@@ -47,6 +48,7 @@ import dev.cao.finch.ui.design.FinchCollapsibleGroup
 import dev.cao.finch.ui.design.FinchHeader
 import dev.cao.finch.ui.design.FinchInsetDivider
 import dev.cao.finch.ui.design.FinchListRow
+import dev.cao.finch.ui.design.FinchSegmented
 import dev.cao.finch.ui.design.FinchSpace
 import dev.cao.finch.ui.design.FinchSwitch
 import dev.cao.finch.ui.design.FinchTextField
@@ -66,6 +68,7 @@ fun ImportScreen(
     themeState: dev.cao.finch.ui.theme.ThemeState? = null,
     finchThemeState: dev.cao.finch.ui.theme.FinchThemeState? = null,
     glassState: dev.cao.finch.ui.theme.GlassState? = null,
+    animationSpeedState: dev.cao.finch.ui.theme.AnimationSpeedState? = null,
     backgroundState: dev.cao.finch.ui.theme.BackgroundState? = null,
 ) {
     val games by viewModel.games.collectAsState()
@@ -409,6 +412,34 @@ fun ImportScreen(
                                 trophyCelebration = it
                                 viewModel.setTrophyCelebration(it)
                             },
+                        )
+                    }
+
+                    Spacer(Modifier.height(FinchSpace.md))
+                    FinchInsetDivider()
+                    Spacer(Modifier.height(FinchSpace.md))
+                    // 动画速度：原来动效没有统一口径——设置页的展开动效从容好看，
+                    // 别处转场却一闪而过。现在只留两档，全 App 一起快慢。
+                    Column(Modifier.fillMaxWidth()) {
+                        Text("动画速度", style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            "展开、转场、按压回弹共用同一个倍率。" +
+                                "「优雅」慢一档，看得清每一步；「快速」几乎点了就到位。",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = scheme.onSurfaceVariant,
+                        )
+                        Spacer(Modifier.height(FinchSpace.sm))
+                        FinchSegmented(
+                            options = FinchAnimationSpeed.entries,
+                            selected = animationSpeedState?.speed ?: FinchAnimationSpeed.ELEGANT,
+                            onSelect = { animationSpeedState?.set(it) },
+                            label = { it.label },
+                        )
+                        Spacer(Modifier.height(FinchSpace.xs))
+                        Text(
+                            (animationSpeedState?.speed ?: FinchAnimationSpeed.ELEGANT).description,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = scheme.onSurfaceVariant.copy(alpha = 0.8f),
                         )
                     }
                 }

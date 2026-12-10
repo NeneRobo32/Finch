@@ -47,6 +47,7 @@ import dev.cao.finch.ui.design.FinchSpace
 import dev.cao.finch.ui.design.FinchTab
 import dev.cao.finch.ui.design.LocalFinchBackdrop
 import dev.cao.finch.ui.gamedetail.PlatinumCelebrationOverlay
+import dev.cao.finch.ui.theme.AnimationSpeedState
 import dev.cao.finch.ui.theme.BackgroundState
 import dev.cao.finch.ui.theme.BackgroundStyle
 import dev.cao.finch.ui.theme.FinchThemeState
@@ -79,6 +80,7 @@ fun FinchAppScaffold(
     themeState: ThemeState? = null,
     finchThemeState: FinchThemeState? = null,
     glassState: GlassState? = null,
+    animationSpeedState: AnimationSpeedState? = null,
     backgroundState: BackgroundState? = null,
     initialGameId: Long? = null,
 ) {
@@ -123,10 +125,11 @@ fun FinchAppScaffold(
                             animationSpec = FinchMotion.pageOffset(),
                             initialOffsetY = { it / 60 },
                         )) togetherWith
-                            (fadeOut(tween(130)) + slideOutVertically(
-                                animationSpec = tween(220),
-                                targetOffsetY = { -it / 80 },
-                            ))
+                            (fadeOut(tween(FinchMotion.ms(FinchMotion.BASE_FADE_OUT))) +
+                                slideOutVertically(
+                                    animationSpec = tween(FinchMotion.ms(FinchMotion.BASE_PAGE_OUT)),
+                                    targetOffsetY = { -it / 80 },
+                                ))
                     },
                     label = "tabContent",
                 ) { t ->
@@ -142,6 +145,7 @@ fun FinchAppScaffold(
                                     themeState = themeState,
                                     finchThemeState = finchThemeState,
                                     glassState = glassState,
+                                    animationSpeedState = animationSpeedState,
                                     backgroundState = backgroundState,
                                 )
                             }
