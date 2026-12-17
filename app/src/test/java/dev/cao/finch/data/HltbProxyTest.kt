@@ -4,6 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlinx.coroutines.runBlocking
 
 /**
  * v0.15.6：HLTB 中转映射 + 相似度的纯逻辑单测（不联网，不碰 org.json——
@@ -130,7 +131,7 @@ class HltbProxyTest {
     }
 
     @Test
-    fun `Nlib_非法id不发请求_直接null`() {
+    fun `Nlib_非法id不发请求_直接null`() = runBlocking {
         // fetchEntry 非法格式直接返回 null（纯逻辑路径，不联网）
         assertNull(SwitchTitleClient.fetchEntry(null))
         assertNull(SwitchTitleClient.fetchEntry(""))

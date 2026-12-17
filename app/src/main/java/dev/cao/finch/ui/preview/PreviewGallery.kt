@@ -1,5 +1,6 @@
 package dev.cao.finch.ui.preview
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -101,6 +102,8 @@ import java.time.YearMonth
  */
 @Composable
 fun PreviewGallery(onClose: () -> Unit) {
+    // 画廊是叠在设置页之上的独立页面：系统返回键要关闭画廊，而不是被外层 scaffold 截成回主页
+    BackHandler { onClose() }
     val glassEnabledNow = LocalGlassEnabled.current
     // 自带一份采样源：画廊整页覆盖在设置页之上，若沿用外层的 backgroundBackdrop，
     // 玻璃采到的仍是被盖住的氛围光，位置对不上会出现「透出别处内容」的错位感。
@@ -280,7 +283,8 @@ fun PreviewGallery(onClose: () -> Unit) {
                     prevMs = Demo.totalMs - 7L * 3600_000,
                     steamMin = 6240,
                     mode = mode,
-                    goalMin = 20L * 3600_000,
+                    // goalMin 的单位是分钟：20 小时 = 1200 分钟
+                    goalMin = 20L * 60,
                 )
                 Spacer(Modifier.height(FinchSpace.md))
                 MonthReportCard(

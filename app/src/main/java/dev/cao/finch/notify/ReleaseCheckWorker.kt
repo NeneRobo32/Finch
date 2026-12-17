@@ -10,6 +10,8 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.work.BackoffPolicy
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.ExistingWorkPolicy
+import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
@@ -62,6 +64,7 @@ class ReleaseCheckWorker(appContext: Context, params: WorkerParameters) :
 
     companion object {
         const val WORK_NAME = "finch_release_check"
+        const val WORK_NAME_NOW = "finch_release_check_now"
         const val CHANNEL_ID = "finch_release_channel"
         const val NOTIFICATION_ID_BASE = 2000
         /** 读库失败重试上限，超过后 Result.failure() 放弃（配合指数退避） */
@@ -74,6 +77,15 @@ class ReleaseCheckWorker(appContext: Context, params: WorkerParameters) :
                 .build()
             WorkManager.getInstance(context.applicationContext)
                 .enqueueUniquePeriodicWork(WORK_NAME, ExistingPeriodicWorkPolicy.KEEP, req)
+        }
+
+        /** 新关注/取消关注后立即检查一次：周期任务 KEEP 不会因这次调度提前执行。 */
+        fun checkNow(context: Context) {
+            val req = OneTimeWorkRequestBuilder<ReleaseCheckWorker>()
+                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.MINUTES)
+                .build()
+            WorkManager.getInstance(context.applicationContext)
+                .enqueueUniqueWork(WORK_NAME_NOW, ExistingWorkPolicy.REPLACE, req)
         }
 
         fun ensureChannel(context: Context) {

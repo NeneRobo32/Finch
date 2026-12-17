@@ -3,9 +3,15 @@ package dev.cao.finch.ui
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.delay
+import java.time.Duration
+import java.time.LocalDate
+import java.time.ZonedDateTime
 
 /**
  * 像 [androidx.compose.runtime.collectAsState] 一样收 Flow，但**换源时保留上一份数据**，
@@ -43,3 +49,23 @@ internal data class RhythmWindow(
     val to: Long,
     val spans: List<dev.cao.finch.data.SessionSpan>,
 )
+
+/**
+ * 可跨零点/跨周/跨月自动刷新的“今天”。
+ * 页面长期留在内存里时，remember { LocalDate.now() } 会把日期冻结在首次组合那天；
+ * 这里睡到下一个本地零点，由状态更新触发各页重新计算月和周的边界。
+ */
+@Composable
+internal fun rememberCurrentDate(): LocalDate {
+    var today by remember { androidx.compose.runtime.mutableStateOf(LocalDate.now()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            val now = ZonedDateTime.now()
+            val nextMidnight = now.toLocalDate().plusDays(1).atStartOfDay(now.zone)
+            val waitMs = Duration.between(now, nextMidnight).toMillis().coerceAtLeast(1_000L)
+            delay(waitMs)
+            today = LocalDate.now()
+        }
+    }
+    return today
+}

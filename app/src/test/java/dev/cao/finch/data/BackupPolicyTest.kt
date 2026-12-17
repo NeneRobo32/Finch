@@ -6,6 +6,11 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.util.zip.ZipEntry
+import java.util.zip.ZipInputStream
+import java.util.zip.ZipOutputStream
 
 /** BackupManager 校验决策的纯函数单测（缺核心表 / meta 标识与版本），JVM 直接可跑无需 Android API。
  *  对应修复：任意 SQLite 文件/伪造备份不得通过校验顶掉 finch.db。 */
@@ -67,5 +72,31 @@ class BackupPolicyTest {
             autoNames("20261001-000000", "20261002-000000"),
             BackupManager.pruneAutoBackups(autoNames("20261001-000000", "20261002-000000"), 0),
         )
+    }
+
+    @Test
+    fun `超大的meta条目在读取前被限制`() {
+        val bytes = ByteArrayOutputStream().use { out ->
+            ZipOutputStream(out).use { zip ->
+                zip.putNextEntry(ZipEntry("meta.json"))
+                zip.write(ByteArray(200_000) { 'x'.code.toByte() })
+                zip.closeEntry()
+            }
+            out.toByteArray()
+        }
+        ZipInputStream(ByteArrayInputStream(bytes)).use { zip ->
+            assertNotNull(zip.nextEntry)
+            val failed = runCatching { BackupManager.readEntryLimited(zip, 64L * 1024, "meta.json") }.isFailure
+            assertTrue(failed)
+        }
+    }
+
+    @Test
+    fun `原始zip复制超过上限立即失败`() {
+        val input = ByteArray(200_001) { 1 }
+        val failed = runCatching {
+            BackupManager.copyLimited(ByteArrayInputStream(input), ByteArrayOutputStream(), 200_000, "备份")
+        }.isFailure
+        assertTrue(failed)
     }
 }

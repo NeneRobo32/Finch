@@ -23,6 +23,7 @@ import dev.cao.finch.ui.design.FinchCard
 import dev.cao.finch.ui.design.FinchSpace
 import dev.cao.finch.ui.design.FinchSwitch
 import dev.cao.finch.ui.design.FinchTextField
+import dev.cao.finch.ui.theme.finchBundle
 
 @Composable
 internal fun HltbOnlineRow() {
@@ -60,6 +61,8 @@ internal fun GoalCard() {
     val store = remember { (context.applicationContext as dev.cao.finch.FinchApp).settings }
     var monthField by remember { mutableStateOf(store.monthGoalMin.toHoursText()) }
     var yearField by remember { mutableStateOf(store.yearGoalMin.toHoursText()) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var saved by remember { mutableStateOf(false) }
     // 外层已是「时长目标」折叠分组，卡片本身不再重复标题
     FinchCard {
         Text(
@@ -71,7 +74,7 @@ internal fun GoalCard() {
         Row(horizontalArrangement = Arrangement.spacedBy(FinchSpace.sm)) {
             FinchTextField(
                 value = monthField,
-                onValueChange = { monthField = it },
+                onValueChange = { monthField = it; error = null; saved = false },
                 label = "每月目标（小时）",
                 keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
                     keyboardType = androidx.compose.ui.text.input.KeyboardType.Number,
@@ -80,7 +83,7 @@ internal fun GoalCard() {
             )
             FinchTextField(
                 value = yearField,
-                onValueChange = { yearField = it },
+                onValueChange = { yearField = it; error = null; saved = false },
                 label = "每年目标（小时）",
                 keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
                     keyboardType = androidx.compose.ui.text.input.KeyboardType.Number,
@@ -93,8 +96,19 @@ internal fun GoalCard() {
             FinchButton(
                 text = "保存目标",
                 onClick = {
-                    store.monthGoalMin = monthField.trim().toLongOrNull()?.times(60) ?: 0L
-                    store.yearGoalMin = yearField.trim().toLongOrNull()?.times(60) ?: 0L
+                    val monthMin = parseGoalHoursInput(monthField)
+                    val yearMin = parseGoalHoursInput(yearField)
+                    if (monthMin == null || yearMin == null) {
+                        error = "请输入非负整数小时，或留空表示不设目标"
+                        saved = false
+                    } else {
+                        store.monthGoalMin = monthMin
+                        store.yearGoalMin = yearMin
+                        monthField = monthMin.toHoursText()
+                        yearField = yearMin.toHoursText()
+                        error = null
+                        saved = true
+                    }
                 },
             )
             FinchButton(
@@ -105,10 +119,36 @@ internal fun GoalCard() {
                     yearField = ""
                     store.monthGoalMin = 0L
                     store.yearGoalMin = 0L
+                    error = null
+                    saved = true
                 },
             )
         }
+        if (error != null) {
+            Spacer(Modifier.height(FinchSpace.xs))
+            Text(
+                error!!,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.error,
+            )
+        } else if (saved) {
+            Spacer(Modifier.height(FinchSpace.xs))
+            Text(
+                "目标已保存",
+                style = MaterialTheme.typography.labelSmall,
+                color = finchBundle().accentText,
+            )
+        }
     }
+}
+
+/** 小时输入 → 分钟；空串或 0 表示不设目标，非数字/负数/溢出返回 null（不误清旧目标）。 */
+internal fun parseGoalHoursInput(text: String): Long? {
+    val trimmed = text.trim()
+    if (trimmed.isEmpty()) return 0L
+    val hours = trimmed.toLongOrNull() ?: return null
+    if (hours < 0L || hours > Long.MAX_VALUE / 60L) return null
+    return hours * 60L
 }
 
 /** 分钟数 → 输入框里的小时文本（0 显示空） */

@@ -34,7 +34,8 @@ import java.time.LocalTime
 
 /**
  * 会话编辑框（详情页与记录页共用）：
- * 日期 + 开始/结束输入 + 备注（v0.19.1）；结束早于开始按跨夜自动 +1 天；解析失败静默不提交。
+ * 日期 + 开始/结束输入 + 备注（v0.19.1）；结束早于开始按跨夜自动 +1 天；
+ * 解析失败在框内给出提示，不提交。
  */
 @Composable
 internal fun SessionEditDialog(
@@ -51,6 +52,7 @@ internal fun SessionEditDialog(
         mutableStateOf(session.endTime?.format(timeFmt) ?: session.startTime.format(timeFmt))
     }
     var note by remember(session.id) { mutableStateOf(session.note.orEmpty()) }
+    var parseError by remember(session.id) { mutableStateOf<String?>(null) }
     FinchDialog(
         title = "编辑记录",
         subtitle = "结束时间早于开始时间会按跨夜处理。",
@@ -58,22 +60,24 @@ internal fun SessionEditDialog(
         confirmLabel = "保存",
         scrollable = true,
         onConfirm = {
-            runCatching {
+            try {
                 val date = LocalDate.parse(dateField.trim(), dateFmt)
                 val start = LocalTime.parse(startField.trim(), timeFmt)
                 val end = LocalTime.parse(endField.trim(), timeFmt)
                 var s = LocalDateTime.of(date, start)
                 var e = LocalDateTime.of(date, end)
                 if (e.isBefore(s)) e = e.plusDays(1) // 跨夜
+                parseError = null
                 onConfirm(s, e, SessionNote.normalize(note))
+            } catch (_: java.time.format.DateTimeParseException) {
+                parseError = "日期/时间格式不对，请检查后重试（日期示例：2026-12-16，时间示例：21:30）"
             }
-            // 格式错误静默不提交（与原两份副本行为一致）
         },
     ) {
         SessionTimeFields(
-            dateField = dateField, onDateChange = { dateField = it },
-            startField = startField, onStartChange = { startField = it },
-            endField = endField, onEndChange = { endField = it },
+            dateField = dateField, onDateChange = { dateField = it; parseError = null },
+            startField = startField, onStartChange = { startField = it; parseError = null },
+            endField = endField, onEndChange = { endField = it; parseError = null },
         )
         Spacer(Modifier.height(FinchSpace.md))
         FinchTextField(
@@ -86,9 +90,10 @@ internal fun SessionEditDialog(
             minLines = 2,
             maxLines = 4,
         )
-        if (error != null) {
+        val shownError = parseError ?: error
+        if (shownError != null) {
             Column(Modifier.padding(top = FinchSpace.sm)) {
-                Text(error, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                Text(shownError, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
             }
         }
     }

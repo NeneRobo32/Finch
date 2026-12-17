@@ -67,6 +67,7 @@ internal fun WishlistPane(
 ) {
     val follows by upcomingViewModel.follows.collectAsState()
     val refreshing by upcomingViewModel.wishlistRefreshing.collectAsState()
+    val wishlistError by upcomingViewModel.wishlistError.collectAsState()
     val context = LocalContext.current
     var filter by rememberSaveable { mutableStateOf(WishFilter.ALL) }
 
@@ -102,6 +103,7 @@ internal fun WishlistPane(
                     icon = Icons.Filled.Refresh,
                     contentDescription = stringResource(R.string.a11y_wishlist_refresh),
                     onClick = { upcomingViewModel.refreshWishlist() },
+                    enabled = !refreshing,
                 )
             },
         )
@@ -117,6 +119,14 @@ internal fun WishlistPane(
 
         if (refreshing) {
             FinchLoading(modifier = Modifier.fillMaxWidth().padding(vertical = FinchSpace.sm))
+        }
+        wishlistError?.let { msg ->
+            Text(
+                msg,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.padding(bottom = FinchSpace.sm),
+            )
         }
 
         when {

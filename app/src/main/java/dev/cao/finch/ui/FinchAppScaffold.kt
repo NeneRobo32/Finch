@@ -83,6 +83,8 @@ fun FinchAppScaffold(
     animationSpeedState: AnimationSpeedState? = null,
     backgroundState: BackgroundState? = null,
     initialGameId: Long? = null,
+    initialGameToken: Long = -1L,
+    onInitialGameConsumed: () -> Unit = {},
 ) {
     var tab by rememberSaveable { mutableStateOf(Tab.Home) }
     BackHandler(enabled = tab != Tab.Home) { tab = Tab.Home }
@@ -136,7 +138,13 @@ fun FinchAppScaffold(
                     saveableStateHolder.SaveableStateProvider(t.name) {
                         Box(Modifier.fillMaxSize()) {
                             when (t) {
-                                Tab.Home -> HomeScreen(viewModel, addViewModel, initialGameId)
+                                Tab.Home -> HomeScreen(
+                                    viewModel = viewModel,
+                                    addViewModel = addViewModel,
+                                    initialGameId = initialGameId,
+                                    initialGameToken = initialGameToken,
+                                    onInitialGameConsumed = onInitialGameConsumed,
+                                )
                                 Tab.Upcoming -> UpcomingScreen()
                                 Tab.History -> HistoryScreen(viewModel)
                                 Tab.Stats -> StatsScreen(viewModel)

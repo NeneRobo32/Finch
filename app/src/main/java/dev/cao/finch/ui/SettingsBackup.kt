@@ -43,6 +43,7 @@ internal fun BackupCard(importViewModel: ImportViewModel) {
     val lastAutoBackupAt by importViewModel.lastAutoBackupAt.collectAsState()
     var showAutoRestoreConfirm by remember { mutableStateOf(false) }
     val scheme = MaterialTheme.colorScheme
+    val busy = backupState is ImportViewModel.SyncState.Running
     val exportLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/zip")
     ) { uri -> if (uri != null) importViewModel.exportBackup(uri) }
@@ -61,8 +62,9 @@ internal fun BackupCard(importViewModel: ImportViewModel) {
         Spacer(Modifier.height(FinchSpace.md))
         Row(horizontalArrangement = Arrangement.spacedBy(FinchSpace.sm)) {
             FinchButton(
-                text = if (backupState is ImportViewModel.SyncState.Running) "处理中…" else "导出备份",
-                loading = backupState is ImportViewModel.SyncState.Running,
+                text = if (busy) "处理中…" else "导出备份",
+                loading = busy,
+                enabled = !busy,
                 onClick = {
                     val stamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmm"))
                     exportLauncher.launch("finch-backup-$stamp.zip")
@@ -71,6 +73,7 @@ internal fun BackupCard(importViewModel: ImportViewModel) {
             FinchButton(
                 text = "从备份恢复",
                 variant = FinchButtonVariant.Glass,
+                enabled = !busy,
                 onClick = {
                     importLauncher.launch(arrayOf("application/zip", "application/octet-stream"))
                 },
@@ -108,7 +111,7 @@ internal fun BackupCard(importViewModel: ImportViewModel) {
         FinchButton(
             text = "从最近自动备份恢复",
             variant = FinchButtonVariant.Ghost,
-            enabled = lastAutoBackupAt > 0L,
+            enabled = !busy && lastAutoBackupAt > 0L,
             onClick = { showAutoRestoreConfirm = true },
         )
     }
@@ -130,7 +133,8 @@ internal fun BackupCard(importViewModel: ImportViewModel) {
     // 合并恢复确认：先告诉用户备份里有什么，再让他选「保留已有编辑」还是「覆盖匹配记录」
     val mergeSummary by importViewModel.mergeSummary.collectAsState()
     val mergeReport by importViewModel.mergeReport.collectAsState()
-    var mergeMode by remember { mutableStateOf(RestoreMode.KEEP_EDIT) }
+    // 每次打开确认框都从最安全的「保留已有编辑」开始，不继承上次的覆盖选择
+    var mergeMode by remember(mergeSummary) { mutableStateOf(RestoreMode.KEEP_EDIT) }
 
     mergeSummary?.let { summary ->
         FinchDialog(

@@ -71,6 +71,11 @@ class SettingsStore(context: Context) {
         get() = sp.getLong(KEY_LAST_AUTO_BACKUP, 0L)
         set(value) = sp.edit().putLong(KEY_LAST_AUTO_BACKUP, value).apply()
 
+    /** 计时服务最近一次心跳（epochMillis，0=无）；用于服务被杀/设备重启后的孤儿会话收尾。 */
+    var timerHeartbeatAtMillis: Long
+        get() = sp.getLong(KEY_TIMER_HEARTBEAT, 0L)
+        set(value) = sp.edit().putLong(KEY_TIMER_HEARTBEAT, value).apply()
+
     /**
      * 联网获取通关时长（默认开）：
      * 开启后点开无三围的详情页会自动查一次 HLTB 中转服务（只发游戏名/appid，
@@ -242,6 +247,7 @@ class SettingsStore(context: Context) {
         private const val KEY_AUTO_SYNC_ENABLED = "auto_sync_enabled"
         private const val KEY_AUTO_BACKUP_ENABLED = "auto_backup_enabled"
         private const val KEY_LAST_AUTO_BACKUP = "last_auto_backup_at"
+        private const val KEY_TIMER_HEARTBEAT = "timer_heartbeat_at_ms"
         private const val KEY_HLTB_ONLINE = "hltb_online_enabled"
         private const val KEY_THEME_MODE = "theme_mode"
         private const val KEY_FINCH_THEME = "finch_theme"

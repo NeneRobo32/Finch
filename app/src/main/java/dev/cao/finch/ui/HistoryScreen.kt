@@ -71,6 +71,7 @@ fun HistoryScreen(viewModel: FinchViewModel) {
     val allSessions by viewModel.recentSessions.collectAsState()
 
     val sessions = allSessions
+    val today = rememberCurrentDate()
 
     // 有进行中的会话时每秒刷新一次“现在”，时长才会实时走（原来只在重组时算一次）
     var now by remember { mutableStateOf(LocalDateTime.now()) }
@@ -120,7 +121,7 @@ fun HistoryScreen(viewModel: FinchViewModel) {
                 groups.forEach { (day, items) ->
                     item(key = "day_$day") {
                         FinchSectionTitle(
-                            dayLabel(day),
+                            dayLabel(day, today),
                             trailing = "${items.size} 条 · ${TimeFormatter.hoursMinutes(Duration.ofMillis(items.sumOf { it.session.effectiveMillis() }))}",
                         )
                     }
@@ -141,8 +142,7 @@ fun HistoryScreen(viewModel: FinchViewModel) {
     }
 }
 
-private fun dayLabel(date: LocalDate): String {
-    val today = LocalDate.now()
+private fun dayLabel(date: LocalDate, today: LocalDate): String {
     return when (date) {
         today -> "今天"
         today.minusDays(1) -> "昨天"

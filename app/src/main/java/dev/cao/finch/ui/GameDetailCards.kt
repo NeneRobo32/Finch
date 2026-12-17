@@ -33,6 +33,7 @@ import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -41,6 +42,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -85,7 +87,8 @@ internal fun DetailCover(game: Game, coverScale: Float) {
     ) {
         GameCover(
             url = game.coverUrl,
-            contentDescription = stringResource(R.string.a11y_cover, game.name),
+            // 下方 DetailTitle 已经会朗读游戏名，封面是装饰图，避免读两遍
+            contentDescription = null,
             modifier = Modifier.fillMaxSize(),
             placeholder = {
                 Box(
@@ -367,7 +370,7 @@ internal fun SessionsCard(
     }
 }
 
-/** 悬浮顶栏（压在封面上）：深色圆底 + 白图标，滚过封面后仍可读 */
+/** 悬浮顶栏（压在封面上）：深色半透明圆底 + 白图标，滚过封面/浅色卡后仍可读 */
 @Composable
 internal fun DetailTopBar(game: Game, onBack: () -> Unit, onToggleFavorite: () -> Unit) {
     Row(
@@ -386,7 +389,8 @@ internal fun DetailTopBar(game: Game, onBack: () -> Unit, onToggleFavorite: () -
         Box(
             Modifier
                 .clip(FinchShapes.pill)
-                .background(Color.Black.copy(alpha = 0.28f))
+                // 0.60 黑底在浅色卡片上对白字约 6:1；0.28 时只有约 2:1
+                .background(Color.Black.copy(alpha = 0.60f))
                 .padding(horizontal = FinchSpace.md, vertical = 5.dp),
         ) {
             Text(
@@ -404,7 +408,7 @@ internal fun DetailTopBar(game: Game, onBack: () -> Unit, onToggleFavorite: () -
     }
 }
 
-/** 封面上的圆形按钮：深色半透明底 + 白图标，保证任意封面上都可读 */
+/** 封面上的圆形按钮：深色半透明底 + 白图标，视觉 40dp、命中区 48dp */
 @Composable
 internal fun CoverCircleButton(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
@@ -414,13 +418,20 @@ internal fun CoverCircleButton(
 ) {
     Box(
         Modifier
-            .size(40.dp)
+            .minimumInteractiveComponentSize()
             .clip(CircleShape)
-            .background(Color.Black.copy(alpha = 0.28f))
-            .finchClickable(onClick = onClick),
+            .finchClickable(role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(icon, contentDescription = contentDescription, tint = tint, modifier = Modifier.size(22.dp))
+        Box(
+            Modifier
+                .size(40.dp)
+                .clip(CircleShape)
+                .background(Color.Black.copy(alpha = 0.60f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(icon, contentDescription = contentDescription, tint = tint, modifier = Modifier.size(22.dp))
+        }
     }
 }
 

@@ -43,6 +43,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -59,6 +60,10 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -176,6 +181,8 @@ fun FinchHeader(
                     // 2026-11 UI 审查：页头副标题 11sp 在玻璃底上偏虚，升到 labelMedium
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }
@@ -616,10 +623,11 @@ fun FinchSnackbarHost(hostState: SnackbarHostState, modifier: Modifier = Modifie
                     Text(
                         actionLabel,
                         style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.primary,
+                        color = finchBundle().accentText,
                         modifier = Modifier
+                            .minimumInteractiveComponentSize()
                             .clip(FinchShapes.pill)
-                            .clickable { data.performAction() }
+                            .finchClickable(role = Role.Button, onClick = { data.performAction() })
                             .padding(horizontal = FinchSpace.sm, vertical = FinchSpace.xxs),
                     )
                 }
@@ -673,6 +681,10 @@ fun FinchCollapsibleGroup(
             // 一旦不写序号（现在靠作用域发号）整个分组就彻底没有进场动画
             modifier = Modifier
                 .fillMaxWidth()
+                .semantics {
+                    role = Role.Button
+                    stateDescription = if (expanded) "已展开" else "已收起"
+                }
                 .finchEnter(order = enterOrder),
             style = GlassStyle.Tile,
             shape = FinchShapes.tile,

@@ -1,9 +1,13 @@
 package dev.cao.finch.data
 
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+
 /** 游戏条目的公共仓库逻辑：多平台 CSV 编解码、按名合并、平台归属判断 */
 object GameRepository {
 
     private val displayOrder = listOf(Platform.PC, Platform.SWITCH, Platform.PS)
+    private val upsertMutex = Mutex()
 
     fun csvToPlatforms(csv: String?): List<Platform> =
         csv?.split(',')?.mapNotNull { runCatching { Platform.valueOf(it.trim()) }.getOrNull() }
@@ -55,7 +59,7 @@ object GameRepository {
         coverUrl: String?,
         bangumiId: Long? = null,
         steamAppId: Long? = null,
-    ): Long {
+    ): Long = upsertMutex.withLock {
         val cleanName = name.trim()
         val existing = findMergeable(dao, cleanName, platforms)
         if (existing != null) {
@@ -70,10 +74,10 @@ object GameRepository {
                     steamAppId = existing.steamAppId ?: steamAppId,
                 )
             )
-            return existing.id
+            return@withLock existing.id
         }
         val main = mainPlatform(platforms, fallback = Platform.PC)
-        return dao.insert(
+        return@withLock dao.insert(
             Game(
                 name = cleanName,
                 platform = main,

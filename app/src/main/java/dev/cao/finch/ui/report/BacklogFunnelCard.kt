@@ -81,7 +81,8 @@ internal fun BacklogFunnelCard(
                     Box(
                         Modifier
                             .fillMaxHeight()
-                            .fillMaxWidth(frac)
+                            // Row 里必须用 weight 分配剩余宽度；fillMaxWidth(frac) 会按剩余空间递归缩放
+                            .weight(frac)
                             .background(statusColor(entry.status)),
                     )
                 }

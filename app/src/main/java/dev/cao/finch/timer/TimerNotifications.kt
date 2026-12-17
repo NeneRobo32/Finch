@@ -33,6 +33,7 @@ object TimerNotifications {
     const val ACTION_START = "dev.cao.finch.timer.START"
     const val ACTION_PAUSE = "dev.cao.finch.timer.PAUSE"
     const val ACTION_RESUME = "dev.cao.finch.timer.RESUME"
+    const val ACTION_RESTORE = "dev.cao.finch.timer.RESTORE"
     const val EXTRA_GAME_ID = "extra_game_id"
 
     /** 平台 → 通知小图标资源（纯白 vector，系统着色） */

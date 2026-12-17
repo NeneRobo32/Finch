@@ -20,6 +20,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
@@ -34,6 +36,10 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
@@ -49,16 +55,21 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import dev.cao.finch.ui.liquid.LiquidButton
-import dev.cao.finch.ui.liquid.LiquidSlider
-import dev.cao.finch.ui.liquid.LiquidToggle
 import dev.cao.finch.ui.theme.FinchShapes
 import dev.cao.finch.ui.theme.LocalGlassEnabled
 import dev.cao.finch.ui.theme.finchBundle
@@ -96,12 +107,19 @@ fun InsetSurface(
     modifier: Modifier = Modifier,
     shape: Shape = FinchShapes.tile,
     enabled: Boolean = true,
+    role: Role? = null,
     onClick: (() -> Unit)? = null,
     content: @Composable BoxScope.() -> Unit,
 ) {
+    val semanticRole = role
+    val withRole = if (semanticRole != null) {
+        modifier.semantics { this.role = semanticRole }
+    } else {
+        modifier
+    }
     if (LocalGlassEnabled.current) {
         GlassSurface(
-            modifier = modifier,
+            modifier = withRole,
             style = GlassStyle.Tile,
             shape = shape,
             enabled = enabled,
@@ -112,11 +130,11 @@ fun InsetSurface(
     }
     val scheme = MaterialTheme.colorScheme
     Box(
-        modifier
+        withRole
             .clip(shape)
             .then(
                 if (onClick != null) {
-                    Modifier.finchClickable(enabled = enabled, onClick = onClick)
+                    Modifier.finchClickable(enabled = enabled, role = semanticRole, onClick = onClick)
                 } else {
                     Modifier
                 }
@@ -145,6 +163,10 @@ fun FinchButton(
 ) {
     val scheme = MaterialTheme.colorScheme
     val active = enabled && !loading
+    // 系统字号放大时按钮跟着长高，避免定高把 labelLarge 的行高裁掉。
+    val heightScale = LocalDensity.current.fontScale.coerceIn(1f, 2f)
+    val buttonHeight = (if (compact) 36.dp else 48.dp) * heightScale
+    val horizontalPadding = if (compact) 12.dp else 20.dp
     val content: @Composable () -> Unit = {
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (loading) {
@@ -172,25 +194,46 @@ fun FinchButton(
     when (variant) {
         FinchButtonVariant.Primary, FinchButtonVariant.Danger -> {
             val base = if (variant == FinchButtonVariant.Danger) scheme.error else scheme.primary
-            val backdrop = LocalFinchBackdrop.current ?: rememberLayerBackdrop()
-            // 主操作走官方 LiquidButton：玻璃折射 + 按下形变 + InteractiveHighlight；
-            // 用主题色 tint（Hue + 75% 叠色）保留玻璃质感，同时保证白字对比度。
-            LiquidButton(
-                onClick = onClick,
-                backdrop = backdrop,
-                enabled = active,
-                tint = base,
-                modifier = modifier
-                    .shadow(
-                        elevation = 10.dp,
-                        shape = FinchShapes.pill,
-                        ambientColor = base.copy(alpha = 0.35f),
-                        spotColor = base.copy(alpha = 0.45f),
-                    )
-                    .alphaIf(!active, 0.45f),
-                height = if (compact) 36.dp else 48.dp,
-                horizontalPadding = if (compact) 12.dp else 20.dp,
-            ) { content() }
+            val backdrop = LocalFinchBackdrop.current
+            if (LocalGlassEnabled.current && backdrop != null) {
+                // 主操作走官方 LiquidButton：玻璃折射 + 按下形变 + InteractiveHighlight；
+                // 用主题色 tint（Hue + 75% 叠色）保留玻璃质感，同时保证白字对比度。
+                LiquidButton(
+                    onClick = onClick,
+                    backdrop = backdrop,
+                    enabled = active,
+                    tint = base,
+                    modifier = modifier
+                        .shadow(
+                            elevation = 10.dp,
+                            shape = FinchShapes.pill,
+                            ambientColor = base.copy(alpha = 0.35f),
+                            spotColor = base.copy(alpha = 0.45f),
+                        )
+                        .alphaIf(!active, 0.45f),
+                    height = buttonHeight,
+                    horizontalPadding = horizontalPadding,
+                ) { content() }
+            } else {
+                // 玻璃关闭、或弹层里没有可用采样源时走实色胶囊：不再创建离屏层，
+                // 也避免 LiquidButton 在独立窗口里采样空 backdrop。
+                Box(
+                    modifier
+                        .shadow(
+                            elevation = if (active) 6.dp else 0.dp,
+                            shape = FinchShapes.pill,
+                            ambientColor = base.copy(alpha = 0.28f),
+                            spotColor = base.copy(alpha = 0.32f),
+                        )
+                        .alphaIf(!active, 0.45f)
+                        .clip(FinchShapes.pill)
+                        .background(base)
+                        .finchClickable(enabled = active, role = Role.Button, onClick = onClick)
+                        .height(buttonHeight)
+                        .padding(horizontal = horizontalPadding),
+                    contentAlignment = Alignment.Center,
+                ) { content() }
+            }
         }
 
         FinchButtonVariant.Glass -> {
@@ -198,16 +241,17 @@ fun FinchButton(
                 modifier = modifier.alphaIf(!active, 0.45f),
                 shape = FinchShapes.pill,
                 enabled = active,
+                role = Role.Button,
                 onClick = onClick,
             ) {
-                Box(Modifier.padding(horizontal = if (compact) 12.dp else 20.dp, vertical = if (compact) 8.dp else 13.dp)) { content() }
+                Box(Modifier.padding(horizontal = horizontalPadding, vertical = if (compact) 8.dp else 13.dp)) { content() }
             }
         }
 
         FinchButtonVariant.Ghost -> {
             Box(
                 modifier
-                    .finchClickable(enabled = active, onClick = onClick)
+                    .finchClickable(enabled = active, role = Role.Button, onClick = onClick)
                     .alphaIf(!active, 0.45f)
                     .clip(FinchShapes.pill)
                     .padding(horizontal = 14.dp, vertical = 10.dp),
@@ -240,8 +284,9 @@ fun FinchIconButton(
     flat: Boolean = false,
     enabled: Boolean = true,
 ) {
-    // 40dp 的圆底在手指上偏小（审查 A3）：外挂一层 48dp 最小命中区，视觉不变
-    val base = modifier.minimumInteractiveComponentSize()
+    // 40dp 的圆底在手指上偏小（审查 A3）：外挂一层 48dp 最小命中区，视觉不变；
+    // 禁用态统一压淡，三个分支看起来一致。
+    val base = modifier.minimumInteractiveComponentSize().alphaIf(!enabled, 0.4f)
     if (ghost) {
         IconButton(onClick = onClick, modifier = base.size(40.dp), enabled = enabled) {
             Icon(icon, contentDescription = contentDescription, tint = tint, modifier = Modifier.size(22.dp))
@@ -251,6 +296,7 @@ fun FinchIconButton(
             modifier = base.size(40.dp),
             shape = FinchShapes.pill,
             enabled = enabled,
+            role = Role.Button,
             onClick = onClick,
         ) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -259,7 +305,7 @@ fun FinchIconButton(
         }
     } else {
         GlassSurface(
-            modifier = base.size(40.dp),
+            modifier = base.size(40.dp).semantics { role = Role.Button },
             style = GlassStyle.Tile,
             shape = FinchShapes.pill,
             enabled = enabled,
@@ -286,6 +332,8 @@ fun FinchChip(
     leadingIcon: ImageVector? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
+    // 读屏需要知道每一枚筛选胶囊当前选没选中；未选中也要明确报 selected=false。
+    val chipModifier = modifier.semantics { this.selected = selected }
     val textColor = if (selected) scheme.onPrimary else scheme.onSurfaceVariant
     val content: @Composable () -> Unit = {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -305,8 +353,8 @@ fun FinchChip(
     }
     if (selected) {
         Box(
-            modifier
-                .finchClickable(onClick = onClick)
+            chipModifier
+                .finchClickable(role = Role.Checkbox, onClick = onClick)
                 .clip(FinchShapes.pill)
                 .background(scheme.primary)
                 .padding(horizontal = 14.dp, vertical = 12.dp),
@@ -314,8 +362,9 @@ fun FinchChip(
         ) { content() }
     } else {
         InsetSurface(
-            modifier = modifier,
+            modifier = chipModifier,
             shape = FinchShapes.pill,
+            role = Role.Checkbox,
             onClick = onClick,
         ) {
             Box(Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) { content() }
@@ -338,6 +387,7 @@ fun <T> FinchSegmented(
     if (options.isEmpty()) return
     val scheme = MaterialTheme.colorScheme
     val index = options.indexOf(selected).coerceAtLeast(0)
+    val trackHeight = 46.dp * LocalDensity.current.fontScale.coerceIn(1f, 2f)
     BoxWithConstraints(modifier) {
         val cell = maxWidth / options.size
         val offset by animateDpAsState(
@@ -346,10 +396,10 @@ fun <T> FinchSegmented(
             label = "segOffset",
         )
         InsetSurface(shape = FinchShapes.pill) {
-            Box(Modifier.fillMaxWidth().height(46.dp).padding(4.dp)) {
+            Box(Modifier.fillMaxWidth().height(trackHeight).padding(4.dp)) {
                 Box(
                     Modifier
-                        .offset(x = offset)
+                        .offset { IntOffset(offset.roundToPx(), 0) }
                         .width(cell - 8.dp)
                         .fillMaxHeight()
                         .background(
@@ -359,7 +409,7 @@ fun <T> FinchSegmented(
                             FinchShapes.pill,
                         ),
                 )
-                Row(Modifier.fillMaxSize()) {
+                Row(Modifier.fillMaxSize().selectableGroup()) {
                     options.forEach { option ->
                         val isSelected = option == selected
                         Box(
@@ -375,6 +425,10 @@ fun <T> FinchSegmented(
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.SemiBold,
                                 color = if (isSelected) scheme.onPrimary else scheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
                     }
@@ -400,6 +454,7 @@ fun FinchTextField(
     password: Boolean = false,
     enabled: Boolean = true,
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
+    keyboardActions: KeyboardActions = KeyboardActions.Default,
 ) {
     val scheme = MaterialTheme.colorScheme
     val glass = glassPalette()
@@ -421,6 +476,7 @@ fun FinchTextField(
         shape = FinchShapes.field,
         visualTransformation = if (password) PasswordVisualTransformation() else VisualTransformation.None,
         keyboardOptions = keyboardOptions,
+        keyboardActions = keyboardActions,
         colors = OutlinedTextFieldDefaults.colors(
             focusedTextColor = scheme.onSurface,
             unfocusedTextColor = scheme.onSurface,
@@ -437,7 +493,9 @@ fun FinchTextField(
             unfocusedBorderColor = if (glassOn) {
                 glass.edge.copy(alpha = 0.42f)
             } else {
-                scheme.outline.copy(alpha = 0.55f)
+                // 装饰用的 outline 在浅底上本身只有约 1.8:1，再乘 0.55 几乎消失；
+                // 输入框边界用更深的 onSurfaceVariant，混合后仍能到约 3:1。
+                scheme.onSurfaceVariant.copy(alpha = 0.7f)
             },
             disabledBorderColor = glass.edge.copy(alpha = 0.2f),
             focusedLabelColor = scheme.primary,
@@ -452,7 +510,7 @@ fun FinchTextField(
     )
 }
 
-/** 开关：官方 LiquidToggle（玻璃滑块 + 拖动/点击切换），颜色跟主题走 */
+/** 开关：Material3 Switch 轨道整条可点，自带 checked 语义与 48dp 命中区；颜色跟主题走。 */
 @Composable
 fun FinchSwitch(
     checked: Boolean,
@@ -461,19 +519,25 @@ fun FinchSwitch(
     enabled: Boolean = true,
 ) {
     val scheme = MaterialTheme.colorScheme
-    val backdrop = LocalFinchBackdrop.current ?: rememberLayerBackdrop()
-    LiquidToggle(
-        selected = { checked },
-        onSelect = onCheckedChange,
-        backdrop = backdrop,
-        modifier = modifier.alphaIf(!enabled, 0.45f),
+    Switch(
+        checked = checked,
+        onCheckedChange = onCheckedChange,
+        modifier = modifier,
         enabled = enabled,
-        accentColor = scheme.primary,
-        trackColor = scheme.surfaceVariant.copy(alpha = 0.8f),
+        colors = SwitchDefaults.colors(
+            checkedThumbColor = scheme.onPrimary,
+            checkedTrackColor = scheme.primary,
+            checkedBorderColor = scheme.primary,
+            checkedIconColor = scheme.onPrimary,
+            uncheckedThumbColor = scheme.onSurfaceVariant,
+            uncheckedTrackColor = scheme.surfaceVariant.copy(alpha = 0.8f),
+            uncheckedBorderColor = scheme.outline,
+            uncheckedIconColor = Color.Transparent,
+        ),
     )
 }
 
-/** 滑杆：官方 LiquidSlider（6dp 轨道 + 玻璃滑块），数值范围/步进由调用方控制 */
+/** 滑杆：Material3 Slider，自带进度语义与完整的触摸/读屏操作。 */
 @Composable
 fun FinchSlider(
     value: Float,
@@ -483,17 +547,17 @@ fun FinchSlider(
     enabled: Boolean = true,
     accentColor: Color = MaterialTheme.colorScheme.primary,
 ) {
-    val backdrop = LocalFinchBackdrop.current ?: rememberLayerBackdrop()
-    LiquidSlider(
-        value = { value },
+    Slider(
+        value = value,
         onValueChange = onValueChange,
-        valueRange = valueRange,
-        backdrop = backdrop,
-        modifier = modifier.alphaIf(!enabled, 0.45f),
+        modifier = modifier,
         enabled = enabled,
-        visibilityThreshold = 0.05f,
-        accentColor = accentColor,
-        trackColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.8f),
+        valueRange = valueRange,
+        colors = SliderDefaults.colors(
+            thumbColor = accentColor,
+            activeTrackColor = accentColor,
+            inactiveTrackColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.8f),
+        ),
     )
 }
 
@@ -512,7 +576,8 @@ fun FinchCheckbox(    checked: Boolean,
         colors = CheckboxDefaults.colors(
             checkedColor = scheme.primary,
             checkmarkColor = scheme.onPrimary,
-            uncheckedColor = scheme.outline,
+            // outline 在浅底上只有约 1.8:1；未选中框也是需要被看见的交互边界。
+            uncheckedColor = scheme.onSurfaceVariant,
         ),
     )
 }
@@ -526,13 +591,17 @@ fun FinchProgressBar(
     color: Color = MaterialTheme.colorScheme.primary,
     trackColor: Color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
 ) {
+    val safeProgress = progress.coerceIn(0f, 1f)
     val animated by animateFloatAsState(
-        targetValue = progress.coerceIn(0f, 1f),
+        targetValue = safeProgress,
         animationSpec = FinchMotion.enter<Float>(),
         label = "finchProgress",
     )
     Box(
         modifier
+            .semantics {
+                progressBarRangeInfo = ProgressBarRangeInfo(safeProgress, 0f..1f, 0)
+            }
             .fillMaxWidth()
             .height(height)
             .clip(FinchShapes.pill)
@@ -691,4 +760,3 @@ fun FinchLoading(modifier: Modifier = Modifier, label: String = "加载中…") 
 
 private fun Modifier.alphaIf(condition: Boolean, alpha: Float): Modifier =
     if (condition) this.alpha(alpha) else this
-

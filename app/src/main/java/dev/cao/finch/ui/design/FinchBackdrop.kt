@@ -5,7 +5,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -48,6 +51,13 @@ fun FinchBackdrop(
  */
 @Composable
 private fun CustomImageBackground(imagePath: String, modifier: Modifier = Modifier) {
+    var failed by remember(imagePath) { mutableStateOf(false) }
+    // 私有的背景副本可能被清理/损坏；加载失败或文件不在时回退氛围光，
+    // 否则背景层透明，所有玻璃会失去采样源。
+    if (failed || !java.io.File(imagePath).isFile) {
+        FinchAurora(modifier)
+        return
+    }
     val dark = dev.cao.finch.ui.theme.finchBundle().isDark
     Box(modifier) {
         AsyncImage(
@@ -55,6 +65,7 @@ private fun CustomImageBackground(imagePath: String, modifier: Modifier = Modifi
             contentDescription = null,
             modifier = Modifier.fillMaxSize(),
             contentScale = ContentScale.Crop,
+            onError = { failed = true },
         )
         Box(
             Modifier

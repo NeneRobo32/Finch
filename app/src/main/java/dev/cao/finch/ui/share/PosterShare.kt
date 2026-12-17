@@ -32,6 +32,9 @@ object PosterShare {
     /** 海报落到缓存目录的子目录里（与 `res/xml/file_paths.xml` 的 `share/` 对应） */
     private const val SHARE_DIR = "share"
 
+    /** 海报里封面只画到 104px，按 ~3x 留余量解码，别把原图整张拉进内存 */
+    private const val COVER_REQUEST_PX = 320
+
     /**
      * 拉取排行前三的封面。
      * 只取 3 张：海报上只画前三名，多拉就是白花流量。
@@ -51,6 +54,7 @@ object PosterShare {
                                 .data(url)
                                 // 硬解位图不能画到软件 Canvas 上，海报绘制必须走软件位图
                                 .allowHardware(false)
+                                .size(COVER_REQUEST_PX)
                                 .build()
                             val result = runCatching { loader.execute(request) }.getOrNull()
                             val bitmap = result?.image?.let { runCatching { it.toBitmap() }.getOrNull() }
@@ -62,13 +66,27 @@ object PosterShare {
         }
 
     /** 把海报写成 PNG 并返回可分享的 content:// URI */
-    fun writePoster(context: Context, bitmap: Bitmap): Uri? = runCatching {
+    fun writePoster(context: Context, bitmap: Bitmap): Uri? {
         val dir = File(context.cacheDir, SHARE_DIR).apply { mkdirs() }
+        // 分享缓存只保留当前这张，避免反复分享攒下一堆 1~3MB 的 PNG
+        dir.listFiles()
+            ?.filter { it.isFile && it.name.startsWith("finch-report-") && it.name.endsWith(".png") }
+            ?.forEach { it.delete() }
         // 每次换个文件名：复用同名文件时分享目标可能读到旧内容（部分相册/图床会按路径缓存）
         val file = File(dir, "finch-report-${System.currentTimeMillis()}.png")
-        file.outputStream().use { out -> bitmap.compress(Bitmap.CompressFormat.PNG, 100, out) }
-        FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
-    }.getOrNull()
+        val written = runCatching {
+            file.outputStream().use { out -> bitmap.compress(Bitmap.CompressFormat.PNG, 100, out) }
+        }.getOrDefault(false)
+        if (!written) {
+            file.delete()
+            return null
+        }
+        val uri = runCatching {
+            FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+        }.getOrNull()
+        if (uri == null) file.delete()
+        return uri
+    }
 
     /** 走系统分享面板发出海报图片 */
     fun sharePoster(context: Context, bitmap: Bitmap, chooserTitle: String): Boolean {
@@ -90,7 +108,7 @@ object PosterShare {
      * Android 10 起走 MediaStore 的 RELATIVE_PATH，不需要任何存储权限；
      * 更老的系统只能退回旧接口（无权限时会失败，返回 false 让调用方提示）。
      */
-    fun saveToGallery(context: Context, bitmap: Bitmap): Boolean = runCatching {
+    fun saveToGallery(context: Context, bitmap: Bitmap): Boolean {
         val name = "Finch-${System.currentTimeMillis()}.png"
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val values = ContentValues().apply {
@@ -100,21 +118,32 @@ object PosterShare {
                 put(MediaStore.Images.Media.IS_PENDING, 1)
             }
             val resolver = context.contentResolver
-            val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
-                ?: return false
-            resolver.openOutputStream(uri)?.use { out ->
-                bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
-            } ?: return false
-            values.clear()
-            values.put(MediaStore.Images.Media.IS_PENDING, 0)
-            resolver.update(uri, values, null, null)
-            true
-        } else {
-            @Suppress("DEPRECATION")
-            val url = MediaStore.Images.Media.insertImage(
-                context.contentResolver, bitmap, name, "Finch 战报",
-            )
-            url != null
+            val uri = runCatching {
+                resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+            }.getOrNull() ?: return false
+            var ok = false
+            try {
+                val out = resolver.openOutputStream(uri)
+                if (out != null) out.use {
+                    ok = bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+                }
+                if (ok) {
+                    values.clear()
+                    values.put(MediaStore.Images.Media.IS_PENDING, 0)
+                    ok = runCatching { resolver.update(uri, values, null, null) }
+                        .getOrDefault(0) > 0
+                }
+            } catch (_: Exception) {
+                ok = false
+            }
+            // 任何一步失败都把 pending 行删掉，别在相册里留空壳
+            if (!ok) runCatching { resolver.delete(uri, null, null) }
+            return ok
         }
-    }.getOrDefault(false)
+        return runCatching {
+            @Suppress("DEPRECATION")
+            val url = MediaStore.Images.Media.insertImage(context.contentResolver, bitmap, name, "Finch 战报")
+            url != null
+        }.getOrDefault(false)
+    }
 }

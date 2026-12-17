@@ -99,7 +99,7 @@ fun UpcomingScreen(upcomingViewModel: UpcomingViewModel = viewModel()) {
     val state by upcomingViewModel.state.collectAsState()
     val scheme = MaterialTheme.colorScheme
     var platformPickerFor by remember { mutableStateOf<UpcomingViewModel.UpcomingEntry?>(null) }
-    var query by remember { mutableStateOf("") }
+    var query by rememberSaveable { mutableStateOf("") }
     val source by upcomingViewModel.source.collectAsState()
     val followKeys by upcomingViewModel.followKeys.collectAsState()
     val follows by upcomingViewModel.follows.collectAsState()
@@ -115,7 +115,7 @@ fun UpcomingScreen(upcomingViewModel: UpcomingViewModel = viewModel()) {
         Spacer(Modifier.height(FinchSpace.sm))
         FinchHeader(
             title = "发售日程",
-            subtitle = "PSN 港服价格 / 游民星空 / eShop 三源聚合",
+            subtitle = "PSN 港服 / 游民星空 / eShop，切换后查看当前源",
             actions = {
                 // 审查 B5：愿望单入口从列表第 0 项挪到页头，不再随列表滚走；
                 // 它原先占掉一整行卡片高度，现在只是一个图标 + 计数角标。
@@ -177,7 +177,7 @@ fun UpcomingScreen(upcomingViewModel: UpcomingViewModel = viewModel()) {
             FinchTextField(
                 value = query,
                 onValueChange = { query = it },
-                placeholder = "搜索发售日程…",
+                placeholder = "在${source.label}中搜索…",
                 leadingIcon = Icons.Filled.Search,
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -219,8 +219,8 @@ fun UpcomingScreen(upcomingViewModel: UpcomingViewModel = viewModel()) {
                             e.name.lowercase().contains(q) || (e.nameCn?.lowercase()?.contains(q) == true)
                         }
                     }
-                    val now = LocalDate.now()
-                    val buckets = remember(filtered) {
+                    val now = rememberCurrentDate()
+                    val buckets = remember(filtered, now) {
                         filtered.groupBy { e ->
                             val d = e.date
                             when {
@@ -247,6 +247,20 @@ fun UpcomingScreen(upcomingViewModel: UpcomingViewModel = viewModel()) {
                         if (s.staleAt != null) {
                             item(key = "stale_snapshot") {
                                 StaleSnapshotNote(staleAt = s.staleAt)
+                            }
+                        }
+                        if (s.refreshError != null) {
+                            item(key = "refresh_error") {
+                                Text(
+                                    s.refreshError,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(FinchShapes.field)
+                                        .background(MaterialTheme.colorScheme.error.copy(alpha = 0.10f))
+                                        .padding(horizontal = FinchSpace.md, vertical = FinchSpace.sm),
+                                )
                             }
                         }
                         if (filtered.isEmpty() && q.isNotEmpty()) {
@@ -357,86 +371,22 @@ internal fun StoreEntryCard(
         style = GlassStyle.Tile,
         shape = FinchShapes.card,
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = FinchSpace.md, vertical = FinchSpace.sm),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            GameCover(
-                url = coverUrl,
-                contentDescription = stringResource(R.string.a11y_cover, name),
-                // 62×82 是「还看得出封面」的最小尺寸：再小 Titles 就成一团色块
-                modifier = Modifier
-                    .size(width = 62.dp, height = 82.dp)
-                    .clip(FinchShapes.thumb),
-                requestSize = 240,
-                placeholder = {
-                    Box(
-                        modifier = Modifier.fillMaxSize().background(scheme.surfaceVariant),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            Icons.Filled.Event,
-                            null,
-                            tint = scheme.onSurfaceVariant,
-                            modifier = Modifier.size(20.dp),
-                        )
-                    }
-                },
-            )
-            Spacer(Modifier.width(FinchSpace.md))
-            // 中间列不给固定高度：标题一行就占一行，长名最多两行，卡片随内容收缩
-            Column(modifier = Modifier.weight(1f)) {
-                // 用 titleMedium 而不是 bodyLarge：同为 16sp SemiBold，但行高 22 比 24 紧，
-                // 两行标题正好少占 4dp；半粗标题在玻璃底上比正文看着更「立得住」
-                Text(
-                    name,
-                    style = MaterialTheme.typography.titleMedium,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                if (!nameCn.isNullOrBlank() && nameCn != name) {
-                    Text(
-                        nameCn,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = scheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                Spacer(Modifier.height(FinchSpace.xs))
-                StoreMetaLine(date = date, releaseText = releaseText, platforms = platforms)
-                // 折扣截止日原来是独立一整行，现在挂在元信息下面，作为第二行小字
-                if (saleEnd != null) {
-                    Text(
-                        saleEndText(saleEnd),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = scheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-            Spacer(Modifier.width(FinchSpace.xs))
-            // 右侧宽度按「星标 40 + 文字按钮 52」算：操作并排放在价格下面时，
-            // 按钮再带图标就会顶破 100dp 把中间的标题挤成一条缝，所以这两个动作只用文字
-            // 审查 A1：宽度跟着字号缩放（封顶 1.45x），否则大字号下价格和按钮会被裁掉
-            val rightScale = LocalDensity.current.fontScale.coerceIn(1f, 1.45f)
+        val largeFont = LocalDensity.current.fontScale > 1.3f
+        if (largeFont) {
+            // 大字号下右列会把标题挤成细缝：切成「封面+信息 / 价格+操作」两行。
             Column(
-                modifier = Modifier.widthIn(min = 92.dp * rightScale, max = 108.dp * rightScale),
-                horizontalAlignment = Alignment.End,
-                verticalArrangement = Arrangement.Center,
+                Modifier.fillMaxWidth().padding(horizontal = FinchSpace.md, vertical = FinchSpace.sm),
+                verticalArrangement = Arrangement.spacedBy(FinchSpace.sm),
             ) {
-                PriceColumn(
-                    priceText = priceText,
-                    basePriceText = basePriceText,
-                    discountText = discountText,
-                    placeholder = pricePlaceholder,
-                )
-                Spacer(Modifier.height(FinchSpace.xs))
-                // 操作并进右列，不再单开一行：星标是次要动作给图标，主操作给按钮
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(verticalAlignment = Alignment.Top) {
+                    StoreEntryCover(coverUrl, name, scheme)
+                    Spacer(Modifier.width(FinchSpace.md))
+                    StoreEntryInfo(name, nameCn, date, releaseText, platforms, saleEnd, Modifier.weight(1f))
+                }
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.weight(1f)) {
+                        PriceColumn(priceText, basePriceText, discountText, pricePlaceholder)
+                    }
                     if (onToggleFollow != null) {
                         FinchIconButton(
                             icon = if (followed == true) Icons.Filled.Star else Icons.Filled.StarBorder,
@@ -451,6 +401,93 @@ internal fun StoreEntryCard(
                     action()
                 }
             }
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = FinchSpace.md, vertical = FinchSpace.sm),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                StoreEntryCover(coverUrl, name, scheme)
+                Spacer(Modifier.width(FinchSpace.md))
+                StoreEntryInfo(name, nameCn, date, releaseText, platforms, saleEnd, Modifier.weight(1f))
+                Spacer(Modifier.width(FinchSpace.xs))
+                val rightScale = LocalDensity.current.fontScale.coerceIn(1f, 1.45f)
+                Column(
+                    modifier = Modifier.widthIn(min = 92.dp * rightScale, max = 108.dp * rightScale),
+                    horizontalAlignment = Alignment.End,
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    PriceColumn(priceText, basePriceText, discountText, pricePlaceholder)
+                    Spacer(Modifier.height(FinchSpace.xs))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (onToggleFollow != null) {
+                            FinchIconButton(
+                                icon = if (followed == true) Icons.Filled.Star else Icons.Filled.StarBorder,
+                                contentDescription = stringResource(
+                                    if (followed == true) R.string.a11y_unfollow else R.string.a11y_follow,
+                                ),
+                                onClick = onToggleFollow,
+                                ghost = true,
+                                tint = if (followed == true) scheme.primary else scheme.onSurfaceVariant,
+                            )
+                        }
+                        action()
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StoreEntryCover(coverUrl: String?, name: String, scheme: androidx.compose.material3.ColorScheme) {
+    GameCover(
+        url = coverUrl,
+        contentDescription = stringResource(R.string.a11y_cover, name),
+        modifier = Modifier.size(width = 62.dp, height = 82.dp).clip(FinchShapes.thumb),
+        requestSize = 240,
+        placeholder = {
+            Box(
+                modifier = Modifier.fillMaxSize().background(scheme.surfaceVariant),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Icons.Filled.Event, null, tint = scheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
+            }
+        },
+    )
+}
+
+@Composable
+private fun StoreEntryInfo(
+    name: String,
+    nameCn: String?,
+    date: LocalDate?,
+    releaseText: String?,
+    platforms: Set<Platform>,
+    saleEnd: LocalDate?,
+    modifier: Modifier,
+) {
+    val scheme = MaterialTheme.colorScheme
+    Column(modifier) {
+        Text(name, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        if (!nameCn.isNullOrBlank() && nameCn != name) {
+            Text(
+                nameCn,
+                style = MaterialTheme.typography.labelSmall,
+                color = scheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Spacer(Modifier.height(FinchSpace.xs))
+        StoreMetaLine(date = date, releaseText = releaseText, platforms = platforms)
+        if (saleEnd != null) {
+            Text(
+                saleEndText(saleEnd),
+                style = MaterialTheme.typography.labelSmall,
+                color = scheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }

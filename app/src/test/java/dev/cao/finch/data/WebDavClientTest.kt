@@ -22,7 +22,7 @@ class WebDavClientTest {
 
     @Test
     fun `已有协议不重复添加且补尾斜杠`() {
-        assertEquals("http://192.168.1.10/dav/", WebDavClient.normalizeBase("http://192.168.1.10/dav"))
+        assertEquals("https://192.168.1.10/dav/", WebDavClient.normalizeBase("https://192.168.1.10/dav"))
     }
 
     @Test
@@ -35,16 +35,12 @@ class WebDavClientTest {
         assertEquals("", WebDavClient.normalizeBase("   "))
     }
 
-    // 审查 S1：http 只放行本机与私网，公网 http 必须拒绝
+    // 统一只接受 https：明文 http 会让 Basic 凭据出网，Android 9+ 平台本身也会拦截 cleartext
 
     @Test
-    fun `私网http放行`() {
-        assertEquals("http://192.168.1.5/dav/", WebDavClient.normalizeBase("http://192.168.1.5/dav"))
-        assertEquals("http://10.0.0.2/", WebDavClient.normalizeBase("http://10.0.0.2/"))
-        assertEquals("http://172.16.3.4/dav/", WebDavClient.normalizeBase("http://172.16.3.4/dav"))
-        // 没写协议的地址一律补 https（与既有口径一致），私网 http 必须显式写出 http://
+    fun `没写协议自动补https且保留私有地址`() {
         assertEquals("https://localhost:5005/dav/", WebDavClient.normalizeBase("localhost:5005/dav"))
-        assertTrue(WebDavClient.isTransportSafe("http://127.0.0.1:5005/"))
+        assertEquals("https://192.168.1.5/dav/", WebDavClient.normalizeBase("192.168.1.5/dav"))
     }
 
     @Test(expected = IllegalArgumentException::class)
@@ -55,13 +51,29 @@ class WebDavClientTest {
     @Test
     fun `公网https放行`() {
         assertEquals("https://dav.example.com/", WebDavClient.normalizeBase("https://dav.example.com/"))
-        assertTrue(WebDavClient.isTransportSafe("https://dav.example.com/"))
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun `私网http也不放行`() {
+        WebDavClient.normalizeBase("http://192.168.1.5/dav")
     }
 
     @Test
-    fun `非私网的172段也拒绝`() {
-        assertFalse(WebDavClient.isTransportSafe("http://172.32.1.1/"))
-        assertFalse(WebDavClient.isTransportSafe("http://172.15.1.1/"))
+    fun `私网前缀域名不能绕过https限制`() {
+        for (url in listOf(
+            "http://10.example.com/dav",
+            "http://192.168.example.com/dav",
+            "http://172.16.example.com/dav",
+            "http://169.254.example.com/dav",
+        )) {
+            val failed = runCatching { WebDavClient.normalizeBase(url) }.isFailure
+            assertTrue("应拒绝 $url", failed)
+        }
+    }
+
+    @Test
+    fun `非http协议也拒绝`() {
+        assertTrue(runCatching { WebDavClient.normalizeBase("ftp://dav.example.com/finch") }.isFailure)
     }
 
     // ---------- isBackupName ----------

@@ -30,6 +30,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -92,6 +93,17 @@ fun ImportScreen(
     // v0.30：预览画廊。全屏覆盖在设置页之上（而不是走 FinchDialog/FinchSheet——
     // 那两个会强制关玻璃，看不到真实观感）。
     var showGallery by remember { mutableStateOf(false) }
+
+    // 手动补录成功后清空整张表单，避免再点一次重复插入；SyncNote 会继续显示完成提示
+    LaunchedEffect(manualState) {
+        if (manualState is ImportViewModel.SyncState.Done) {
+            manualGameId = null
+            manualGameQuery = ""
+            dateField = ""
+            startField = ""
+            endField = ""
+        }
+    }
 
     Box(Modifier.fillMaxSize()) {
         Column(
@@ -284,6 +296,8 @@ fun ImportScreen(
                         value = manualGameQuery,
                         onValueChange = {
                             manualGameQuery = it
+                            // 改了文字就作废之前选中的游戏，否则界面显示 A、实际写入 B
+                            manualGameId = null
                             expanded = true
                         },
                         label = "游戏（输入名称选择）",
@@ -321,8 +335,8 @@ fun ImportScreen(
                                 importViewModel.addManualSession(manualGameId!!, dateField, startField, endField)
                             },
                         )
-                        SyncNote(manualState)
                     }
+                    SyncNote(manualState)
                 }
                 PsnImportCard(importViewModel)
                 SwitchImportCard(importViewModel)

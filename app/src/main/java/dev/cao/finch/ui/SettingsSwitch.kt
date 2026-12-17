@@ -82,7 +82,6 @@ internal fun SwitchLoginDialog(
                             android.view.ViewGroup.LayoutParams.MATCH_PARENT,
                             android.view.ViewGroup.LayoutParams.MATCH_PARENT,
                         )
-                        android.webkit.WebView.setWebContentsDebuggingEnabled(true)
                         android.webkit.WebView(ctx).apply {
                             layoutParams = android.widget.FrameLayout.LayoutParams(
                                 android.view.ViewGroup.LayoutParams.MATCH_PARENT,

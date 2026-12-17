@@ -130,7 +130,8 @@ object PsnStoreClient {
         }
         val endDeferred = async { sampleSaleEnd(deals) }
 
-        val dated = datedDeferred.await()
+        // 只对前 40 条补请求预算，其余不能丢——保留为“发售日待定”。
+        val dated = datedDeferred.await() + preorders.drop(MAX_PREORDER)
         val end = endDeferred.await()
         Log.d(
             "PsnStore",

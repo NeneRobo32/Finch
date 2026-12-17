@@ -1,12 +1,10 @@
 package dev.cao.finch.ui
 
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material3.MaterialTheme
@@ -17,7 +15,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import dev.cao.finch.data.WebDavClient
 import dev.cao.finch.ui.design.FinchButton
@@ -25,7 +22,6 @@ import dev.cao.finch.ui.design.FinchButtonVariant
 import dev.cao.finch.ui.design.FinchCard
 import dev.cao.finch.ui.design.FinchDialog
 import dev.cao.finch.ui.design.FinchSpace
-import dev.cao.finch.ui.design.FinchSwitch
 import dev.cao.finch.ui.design.FinchTextField
 import java.time.Instant
 import java.time.ZoneId
@@ -43,7 +39,6 @@ internal fun CloudBackupCard(importViewModel: ImportViewModel) {
     val savedUrl by importViewModel.webDavUrl.collectAsState()
     val savedUser by importViewModel.webDavUser.collectAsState()
     val savedPassword by importViewModel.webDavPassword.collectAsState()
-    val enabled by importViewModel.webDavEnabled.collectAsState()
     val lastAt by importViewModel.lastWebDavBackupAt.collectAsState()
 
     var urlField by remember(savedUrl) { mutableStateOf(savedUrl) }
@@ -65,8 +60,9 @@ internal fun CloudBackupCard(importViewModel: ImportViewModel) {
         },
     ) {
         Text(
-            "备份到自己的 WebDAV 目录（Nextcloud / 群晖 / 坚果云等）。只上传一份最新 zip，不会删除云端文件，" +
-                "也不会同步密钥以外的设置。建议填 https 地址：Basic 认证在 http 下是明文。",
+            "备份到自己的 WebDAV 目录（Nextcloud / 群晖 / 坚果云等）。每次上传会新增一份带时间戳的 zip，" +
+                "不会删除云端旧文件，也不会上传密钥。地址必须使用 https（Basic 认证在 http 下是明文）。" +
+                "仅在你点击按钮时手动上传或恢复，不做后台自动上传。",
             style = MaterialTheme.typography.bodySmall,
             color = scheme.onSurfaceVariant,
         )
@@ -119,19 +115,6 @@ internal fun CloudBackupCard(importViewModel: ImportViewModel) {
         SyncNote(cloudState)
         Spacer(Modifier.height(FinchSpace.md))
         androidx.compose.material3.HorizontalDivider(color = scheme.outlineVariant.copy(alpha = 0.4f))
-        Spacer(Modifier.height(FinchSpace.md))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("在云备份里保留开关", style = MaterialTheme.typography.bodyMedium)
-                Text(
-                    "关掉后只保留上面的配置，不会自动上传（本版本也没有后台定时上传）",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = scheme.onSurfaceVariant,
-                )
-            }
-            Spacer(Modifier.width(FinchSpace.sm))
-            FinchSwitch(checked = enabled, onCheckedChange = { importViewModel.setWebDavEnabled(it) })
-        }
         Spacer(Modifier.height(FinchSpace.sm))
         FinchButton(
             text = "从云端最新备份恢复",

@@ -31,7 +31,7 @@ object SteamStoreClient {
         val urls = listOf(url) + fallbackUrls
         var lastErr: Exception? = null
         for (u in urls) {
-            repeat(3) { attempt ->
+            for (attempt in 0..2) {
                 try {
                     val req = Request.Builder().url(u)
                         .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) finch/0.5")
@@ -45,7 +45,8 @@ object SteamStoreClient {
                 } catch (e: Exception) {
                     if (e is kotlinx.coroutines.CancellationException) throw e // 取消不是失败，照常上抛
                     lastErr = e
-                    if (!isRetryable(e)) throw e // 4xx 等不重试
+                    // 4xx 对当前 URL 不重试，但还要继续尝试备用 URL（主接口下线/改路径时备用仍可用）
+                    if (!isRetryable(e)) break
                     if (attempt < 2) kotlinx.coroutines.delay(800L * (attempt + 1))
                 }
             }

@@ -18,6 +18,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.activity.compose.LocalActivity
@@ -85,13 +87,23 @@ fun GameDetailScreen(
         prevCompleted.value = game.completed
     }
 
-    // 感想本地态（进入页面时从库读，保存按钮持久化）
-    var thoughts by remember(game.id) { mutableStateOf(game.thoughts.orEmpty()) }
+    // 感想本地态：旋转/进程重建不丢；离开页面时若仍是脏稿则自动保存
+    var thoughts by rememberSaveable(game.id) { mutableStateOf(game.thoughts.orEmpty()) }
+    var lastSavedThoughts by rememberSaveable(game.id) { mutableStateOf(game.thoughts.orEmpty()) }
     var thoughtSaved by remember { mutableStateOf(false) }
     LaunchedEffect(thoughtSaved) {
         if (thoughtSaved) {
             delay(2000)
             thoughtSaved = false
+        }
+    }
+    val latestThoughts = rememberUpdatedState(thoughts)
+    val latestSavedThoughts = rememberUpdatedState(lastSavedThoughts)
+    DisposableEffect(game.id, viewModel) {
+        onDispose {
+            if (latestThoughts.value.trim() != latestSavedThoughts.value.trim()) {
+                viewModel.setThoughts(game.id, latestThoughts.value)
+            }
         }
     }
 
@@ -197,18 +209,30 @@ fun GameDetailScreen(
                 // ---- 通关进度（HLTB）：已玩与顶部「累计」同一口径，避免两个数打架 ----
                 val playedMin = totalMinutes
                 val hltbMin = game.hltbMainMin
+                val hltbOnlineEnabled = viewModel.settings.hltbOnlineEnabled
                 var hltbAutoState by remember(game.id) { mutableStateOf(HltbAuto.IDLE) }
                 var hltbFailReason by remember(game.id) { mutableStateOf<String?>(null) }
-                LaunchedEffect(game.id) {
+                LaunchedEffect(game.id, hltbOnlineEnabled) {
                     val g = game
                     if ((g.hltbMainMin ?: 0) <= 0 && (g.hltbExtraMin ?: 0) <= 0 && (g.hltb100Min ?: 0) <= 0) {
-                        hltbAutoState = HltbAuto.LOADING
-                        viewModel.fetchHltbTimes(g.id, null) { r ->
-                            hltbAutoState = if (r.isSuccess) HltbAuto.DONE else HltbAuto.FAILED
-                            hltbFailReason = r.exceptionOrNull()?.message
+                        if (!hltbOnlineEnabled) {
+                            // 用户主动关了联网获取：中性提示，不当成失败，也不给永远失败的重试
+                            hltbAutoState = HltbAuto.OFF
+                            hltbFailReason = null
+                        } else {
+                            hltbAutoState = HltbAuto.LOADING
+                            viewModel.fetchHltbTimes(g.id, null) { r ->
+                                hltbAutoState = when {
+                                    r.isSuccess -> HltbAuto.DONE
+                                    !viewModel.settings.hltbOnlineEnabled -> HltbAuto.OFF
+                                    else -> HltbAuto.FAILED
+                                }
+                                hltbFailReason = r.exceptionOrNull()?.message
+                            }
                         }
                     } else {
                         hltbAutoState = HltbAuto.DONE
+                        hltbFailReason = null
                     }
                 }
                 Spacer(Modifier.height(FinchSpace.md))
@@ -230,11 +254,20 @@ fun GameDetailScreen(
                         autoState = hltbAutoState,
                         failReason = hltbFailReason,
                         onRetry = {
-                            hltbAutoState = HltbAuto.LOADING
-                            hltbFailReason = null
-                            viewModel.fetchHltbTimes(game.id, null) { r ->
-                                hltbAutoState = if (r.isSuccess) HltbAuto.DONE else HltbAuto.FAILED
-                                hltbFailReason = r.exceptionOrNull()?.message
+                            if (!viewModel.settings.hltbOnlineEnabled) {
+                                hltbAutoState = HltbAuto.OFF
+                                hltbFailReason = null
+                            } else {
+                                hltbAutoState = HltbAuto.LOADING
+                                hltbFailReason = null
+                                viewModel.fetchHltbTimes(game.id, null) { r ->
+                                    hltbAutoState = when {
+                                        r.isSuccess -> HltbAuto.DONE
+                                        !viewModel.settings.hltbOnlineEnabled -> HltbAuto.OFF
+                                        else -> HltbAuto.FAILED
+                                    }
+                                    hltbFailReason = r.exceptionOrNull()?.message
+                                }
                             }
                         },
                         onSave = { viewModel.setHltb(game.id, it) },
@@ -256,6 +289,7 @@ fun GameDetailScreen(
                     },
                     onSave = {
                         viewModel.setThoughts(game.id, thoughts)
+                        lastSavedThoughts = thoughts.trim()
                         thoughtSaved = true
                     },
                 )

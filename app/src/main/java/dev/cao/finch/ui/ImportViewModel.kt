@@ -14,11 +14,13 @@ import dev.cao.finch.data.RestoreMode
 import dev.cao.finch.data.PlaySession
 import dev.cao.finch.data.PlatinumWatch
 import dev.cao.finch.data.PsnClient
+import dev.cao.finch.data.PsnAuthGuard
 import dev.cao.finch.data.SessionSource
 import dev.cao.finch.data.SettingsStore
 import dev.cao.finch.data.networkErrorKind
 import dev.cao.finch.data.SwitchClient
 import dev.cao.finch.data.SyncEngine
+import dev.cao.finch.data.SyncGate
 import dev.cao.finch.data.UpdateChecker
 import dev.cao.finch.data.WebDavClient
 import dev.cao.finch.timer.TimerServiceBridge
@@ -111,14 +113,25 @@ class ImportViewModel(app: Application) : AndroidViewModel(app) {
         _steamKey.value = key.trim()
         _steamId.value = id.trim()
         _steamBase.value = normalizedBase
+        if (_steamState.value is SyncState.Failed) _steamState.value = SyncState.Idle
         return true
     }
 
     /** 拉取 Steam 库，按名字匹配/新建游戏并写入总时长。值以点击瞬间界面输入为准。 */
     fun syncSteam(keyInput: String? = null, idInput: String? = null, baseInput: String? = null) {
+        if (_steamState.value is SyncState.Running) return
+        if (SyncGate.running.value) {
+            _steamState.value = SyncState.Failed("已有同步正在进行，请稍后再试")
+            return
+        }
         val key = keyInput?.trim() ?: steamKey.value
         val sid = idInput?.trim() ?: steamId.value
-        val base = baseInput?.takeIf { it.isNotBlank() } ?: steamBase.value
+        val base = try {
+            SettingsStore.normalizeSteamBase(baseInput?.takeIf { it.isNotBlank() } ?: steamBase.value)
+        } catch (e: IllegalArgumentException) {
+            _steamState.value = SyncState.Failed(e.message ?: "API 地址不合法")
+            return
+        }
         if (key.isBlank() || sid.isBlank()) {
             _steamState.value = SyncState.Failed("先填 API Key 和 SteamID")
             return
@@ -157,6 +170,7 @@ class ImportViewModel(app: Application) : AndroidViewModel(app) {
                 var endTime = LocalDateTime.of(date, end)
                 if (endTime.isBefore(startTime)) endTime = endTime.plusDays(1) // 跨夜
                 if (!endTime.isAfter(startTime)) throw IllegalArgumentException("结束时间需晚于开始时间")
+                if (endTime.isAfter(LocalDateTime.now())) throw IllegalArgumentException("不能补录未来时间")
                 sessionDao.insert(
                     PlaySession(
                         gameId = gameId,
@@ -198,6 +212,11 @@ class ImportViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 用已存 session_token 拉 Switch 游玩记录，按 appId 匹配/新建游戏，写入会话（按 时间+游戏 去重） */
     fun syncSwitch() {
+        if (_switchState.value is SyncState.Running) return
+        if (SyncGate.running.value) {
+            _switchState.value = SyncState.Failed("已有同步正在进行，请稍后再试")
+            return
+        }
         val token = settings.switchSessionToken
         if (token.isBlank()) {
             _switchState.value = SyncState.Failed("尚未登录任天堂账号，请先授权")
@@ -248,6 +267,7 @@ class ImportViewModel(app: Application) : AndroidViewModel(app) {
                 val t = withContext(Dispatchers.IO) {
                     PsnClient.exchangeNpsso(npsso)
                 }
+                PsnAuthGuard.invalidate()
                 settings.psnRefreshToken = t.refreshToken
                 settings.psnRefreshExpiresAtMillis = t.refreshExpiresAtMillis
                 _psnLoggedIn.value = true
@@ -261,6 +281,11 @@ class ImportViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 用已存 refresh_token 拉库内官方时长，快照差分写会话（token 轮换后写回） */
     fun syncPSN() {
+        if (_psnState.value is SyncState.Running) return
+        if (SyncGate.running.value) {
+            _psnState.value = SyncState.Failed("已有同步正在进行，请稍后再试")
+            return
+        }
         val token = settings.psnRefreshToken
         if (token.isBlank()) {
             _psnState.value = SyncState.Failed("尚未授权 PSN，先填 npsso 登录")
@@ -269,15 +294,28 @@ class ImportViewModel(app: Application) : AndroidViewModel(app) {
         _psnState.value = SyncState.Running
         viewModelScope.launch {
             try {
+                val authGen = PsnAuthGuard.begin()
                 // v0.27：两条 PSN 同步入口（这里 + 主页下拉刷新）都要能触发白金庆祝
                 val before = PlatinumWatch.snapshot(db.gameDao())
                 val r = SyncEngine.runPSN(db, token) { t ->
                     // 轮换后的 token 立即落盘：后续拉取失败也不掉登录（PSN 旧 refresh_token 即刻失效）
-                    settings.psnRefreshToken = t.refreshToken.ifBlank { settings.psnRefreshToken }
-                    settings.psnRefreshExpiresAtMillis = t.refreshExpiresAtMillis
+                    withContext(Dispatchers.IO) {
+                        PsnAuthGuard.persistIfCurrent(
+                            authGen, token, settings,
+                            t.refreshToken.ifBlank { token }, t.refreshExpiresAtMillis,
+                        )
+                    }
                 }
-                settings.psnRefreshToken = r.refreshTokenOut
-                settings.psnRefreshExpiresAtMillis = r.refreshExpiresAtMillis
+                val stillCurrent = withContext(Dispatchers.IO) {
+                    PsnAuthGuard.persistIfCurrent(
+                        authGen, token, settings, r.refreshTokenOut, r.refreshExpiresAtMillis,
+                    )
+                }
+                if (!stillCurrent) {
+                    // 同步期间用户已退出/重新授权：丢弃本次结果，不把登录态写回
+                    _psnState.value = SyncState.Idle
+                    return@launch
+                }
                 _psnExpiringSoon.value =
                     r.refreshExpiresAtMillis in 1..(System.currentTimeMillis() + PSN_EXPIRING_WINDOW_MS)
                 _psnState.value = SyncState.Done(
@@ -312,13 +350,14 @@ class ImportViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 导出游玩记录库（zip，不含密钥）到用户选的位置 */
     fun exportBackup(uri: Uri) {
+        if (_backupState.value is SyncState.Running) return
         _backupState.value = SyncState.Running
         viewModelScope.launch {
             try {
                 val bytes = withContext(Dispatchers.IO) {
                     BackupManager.export(getApplication(), db, uri)
                 }
-                _backupState.value = SyncState.Done("已导出（${bytes / 1024} KB），可在下载目录找到")
+                _backupState.value = SyncState.Done("已导出（${bytes / 1024} KB）到所选位置")
             } catch (e: Exception) {
                 _backupState.value = SyncState.Failed("导出失败：" + (e.message ?: e.toString()))
             }
@@ -343,22 +382,35 @@ class ImportViewModel(app: Application) : AndroidViewModel(app) {
      * 只解包到 cacheDir，不动当前库；任何异常只更新 backupState 的失败文案。
      */
     fun beginMergeRestore(uri: Uri) {
+        if (_backupState.value is SyncState.Running) return
+        pendingMergeFile?.delete()
+        pendingMergeFile = null
         _backupState.value = SyncState.Running
         _mergeReport.value = null
         viewModelScope.launch {
+            var tmp: java.io.File? = null
             try {
                 val result = withContext(Dispatchers.IO) {
-                    val tmp = java.io.File(getApplication<Application>().cacheDir, "merge-source.zip")
-                    getApplication<Application>().contentResolver.openInputStream(uri)?.use { input ->
-                        tmp.outputStream().use { input.copyTo(it) }
-                    } ?: throw java.io.IOException("无法读取所选文件")
-                    val summary = BackupMergeRunner.readSummary(getApplication(), tmp)
-                    tmp to summary
+                    val file = java.io.File.createTempFile("merge-source-", ".zip", getApplication<Application>().cacheDir)
+                    tmp = file
+                    try {
+                        getApplication<Application>().contentResolver.openInputStream(uri)?.use { input ->
+                            file.outputStream().use { output ->
+                                BackupManager.copyLimited(input, output, BackupManager.MAX_ARCHIVE_BYTES, "所选备份文件")
+                            }
+                        } ?: throw java.io.IOException("无法读取所选文件")
+                        val summary = BackupMergeRunner.readSummary(getApplication(), file)
+                        file to summary
+                    } catch (e: Exception) {
+                        file.delete()
+                        throw e
+                    }
                 }
                 pendingMergeFile = result.first
                 _mergeSummary.value = result.second
                 _backupState.value = SyncState.Idle
             } catch (e: Exception) {
+                tmp?.delete()
                 _backupState.value = SyncState.Failed("读取备份失败：" + (e.message ?: e.toString()))
             }
         }
@@ -405,6 +457,7 @@ class ImportViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 从备份恢复：校验后整库替换并重启应用（成功路径不会返回） */
     fun importBackup(uri: Uri) {
+        if (_backupState.value is SyncState.Running) return
         _backupState.value = SyncState.Running
         viewModelScope.launch {
             try {
@@ -427,6 +480,7 @@ class ImportViewModel(app: Application) : AndroidViewModel(app) {
 
     /** PSN 登出唯一入口：清 refresh_token 与过期时间 + 置未登录（UI 不直写 _psnLoggedIn） */
     fun logoutPSN() {
+        PsnAuthGuard.invalidate()
         settings.psnRefreshToken = ""
         settings.psnRefreshExpiresAtMillis = 0L
         _psnLoggedIn.value = false
@@ -447,6 +501,7 @@ class ImportViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 从最近一份自动备份恢复：校验后整库替换并重启应用（成功路径不会返回） */
     fun restoreAutoBackup() {
+        if (_backupState.value is SyncState.Running) return
         _backupState.value = SyncState.Running
         viewModelScope.launch {
             try {
@@ -511,6 +566,7 @@ class ImportViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 探活：只发一次 PROPFIND，验证地址/账号/密码 */
     fun testWebDav() {
+        if (_cloudState.value is SyncState.Running) return
         _cloudState.value = SyncState.Running
         viewModelScope.launch {
             try {
@@ -526,29 +582,37 @@ class ImportViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 上传一份新的整库备份到云端（不删远端旧文件，用户在网盘侧自己清理） */
     fun uploadCloudBackup() {
+        if (_cloudState.value is SyncState.Running) return
         _cloudState.value = SyncState.Running
         viewModelScope.launch {
+            var tmp: java.io.File? = null
             try {
                 val stamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss"))
                 val name = WebDavClient.buildName(stamp)
                 val bytes = withContext(Dispatchers.IO) {
-                    val data = BackupManager.exportBytes(getApplication(), db)
-                    WebDavClient.upload(webDavConfig(), name, data)
-                    data.size
+                    val file = java.io.File.createTempFile("cloud-upload-", ".zip", getApplication<Application>().cacheDir)
+                    tmp = file
+                    val size = BackupManager.exportToFile(getApplication(), db, file)
+                    WebDavClient.upload(webDavConfig(), name, file)
+                    size
                 }
                 settings.lastWebDavBackupAt = System.currentTimeMillis()
                 _lastWebDavBackupAt.value = settings.lastWebDavBackupAt
                 _cloudState.value = SyncState.Done("已上传 ${bytes / 1024} KB 到云端")
             } catch (e: Exception) {
                 _cloudState.value = SyncState.Failed("上传失败：" + cloudErrorText(e))
+            } finally {
+                tmp?.delete()
             }
         }
     }
 
     /** 从云端最新一份备份恢复：校验后整库替换并重启应用（成功路径不会返回） */
     fun restoreCloudBackup() {
+        if (_cloudState.value is SyncState.Running) return
         _cloudState.value = SyncState.Running
         viewModelScope.launch {
+            var tmp: java.io.File? = null
             try {
                 val latest = withContext(Dispatchers.IO) {
                     WebDavClient.pickLatest(WebDavClient.list(webDavConfig()))
@@ -556,12 +620,16 @@ class ImportViewModel(app: Application) : AndroidViewModel(app) {
 
                 _cloudState.value = SyncState.Done("正在恢复 ${latest.name}…")
                 withContext(Dispatchers.IO) {
-                    val bytes = WebDavClient.download(webDavConfig(), latest.name)
-                    BackupManager.restoreFromBytes(getApplication(), db, bytes)
+                    val file = java.io.File.createTempFile("cloud-restore-", ".zip", getApplication<Application>().cacheDir)
+                    tmp = file
+                    WebDavClient.downloadTo(webDavConfig(), latest.name, file)
+                    BackupManager.restoreFromFile(getApplication(), db, file)
                 }
                 // restore 成功会重启进程，走不到这里
             } catch (e: Exception) {
                 _cloudState.value = SyncState.Failed("恢复失败：" + cloudErrorText(e))
+            } finally {
+                tmp?.delete()
             }
         }
     }

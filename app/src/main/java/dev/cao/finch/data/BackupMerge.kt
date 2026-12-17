@@ -68,7 +68,11 @@ internal fun gameKeys(game: Game): List<String> = buildList {
     game.steamAppId?.let { add("steam:$it") }
     game.switchAppId?.let { add("switch:$it") }
     game.psnTitleId?.let { add("psn:$it") }
-    add("name:${normalizeGameName(game.name)}|${game.platform.name}")
+    // 用整组平台而不只是主平台：多平台游戏在主平台字段上可能是 PC，但备份/设备上可能是 Switch；
+    // 否则同名同一款会因主平台不同而各建一行。
+    val platforms = listOf(Platform.PC, Platform.SWITCH, Platform.PS).filter { it in game.platformSet() }
+        .ifEmpty { listOf(game.platform) }
+    for (p in platforms) add("name:${normalizeGameName(game.name)}|${p.name}")
 }
 
 /**
@@ -99,8 +103,16 @@ internal fun matchLocalGame(incomingKeys: List<String>, index: Map<String, Game>
  * 会话天然键：同游戏 + 同来源 + 同起点 = 同一条记录。
  * 与 `SessionDao.at`（同步去重）的口径完全一致，别再发明第二套。
  */
-internal fun sessionKey(gameId: Long, source: SessionSource, startMillis: Long): String =
-    "$gameId|${source.name}|$startMillis"
+internal fun sessionKey(
+    gameId: Long,
+    source: SessionSource,
+    startMillis: Long,
+    endMillis: Long? = null,
+    note: String? = null,
+): String = if (source == SessionSource.MANUAL) {
+    // 手动补录可以有多条同起点但不同结束/备注的合法记录，必须加上终点与备注才唯一。
+    "$gameId|${source.name}|$startMillis|${endMillis ?: ""}|${note.orEmpty()}"
+} else "$gameId|${source.name}|$startMillis"
 
 // ---------------------------------------------------------------- 字段合并
 
@@ -110,25 +122,32 @@ internal fun sessionKey(gameId: Long, source: SessionSource, startMillis: Long):
  * 平台绑定只在本地为空时补 —— 否则恢复一份旧备份会把已连好的账号指向另一个账号。
  */
 internal fun mergeKeepEdit(local: Game, incoming: Game): Game {
-    val fresher = fresherSync(local, incoming)
+    val useSteamIncoming = pickNewer(local.steamSyncedAt, incoming.steamSyncedAt)
+    val usePsnIncoming = pickNewer(local.psnSyncedAt, incoming.psnSyncedAt)
+    val useTrophyIncoming = pickNewer(local.trophyUpdatedAt, incoming.trophyUpdatedAt)
+    fun trophy(localValue: Int?, incomingValue: Int?): Int? =
+        if (useTrophyIncoming) (incomingValue ?: localValue) else (localValue ?: incomingValue)
     return local.copy(
         steamAppId = local.steamAppId ?: incoming.steamAppId,
         switchAppId = local.switchAppId ?: incoming.switchAppId,
         psnTitleId = local.psnTitleId ?: incoming.psnTitleId,
         bangumiId = local.bangumiId ?: incoming.bangumiId,
-        platformsCsv = local.platformsCsv ?: incoming.platformsCsv,
+        platformsCsv = mergedPlatformCsv(local, incoming),
         // 累计时长单调：两边取大
         steamPlaytimeMin = maxNullable(local.steamPlaytimeMin, incoming.steamPlaytimeMin),
         psnPlaytimeMin = maxNullable(local.psnPlaytimeMin, incoming.psnPlaytimeMin),
         // 同步时间与奖杯：谁的同步更新用谁的
-        steamSyncedAt = fresher.steamSyncedAt,
-        psnSyncedAt = fresher.psnSyncedAt,
-        trophyPlatinum = fresher.trophyPlatinum ?: local.trophyPlatinum,
-        trophyGold = fresher.trophyGold ?: local.trophyGold,
-        trophySilver = fresher.trophySilver ?: local.trophySilver,
-        trophyBronze = fresher.trophyBronze ?: local.trophyBronze,
-        trophyProgress = fresher.trophyProgress ?: local.trophyProgress,
-        trophyUpdatedAt = fresher.trophyUpdatedAt,
+        steamSyncedAt = if (useSteamIncoming) (incoming.steamSyncedAt ?: local.steamSyncedAt)
+        else (local.steamSyncedAt ?: incoming.steamSyncedAt),
+        psnSyncedAt = if (usePsnIncoming) (incoming.psnSyncedAt ?: local.psnSyncedAt)
+        else (local.psnSyncedAt ?: incoming.psnSyncedAt),
+        trophyPlatinum = trophy(local.trophyPlatinum, incoming.trophyPlatinum),
+        trophyGold = trophy(local.trophyGold, incoming.trophyGold),
+        trophySilver = trophy(local.trophySilver, incoming.trophySilver),
+        trophyBronze = trophy(local.trophyBronze, incoming.trophyBronze),
+        trophyProgress = trophy(local.trophyProgress, incoming.trophyProgress),
+        trophyUpdatedAt = if (useTrophyIncoming) (incoming.trophyUpdatedAt ?: local.trophyUpdatedAt)
+        else (local.trophyUpdatedAt ?: incoming.trophyUpdatedAt),
     )
 }
 
@@ -145,7 +164,7 @@ internal fun mergeOverwrite(local: Game, incoming: Game): Game =
         switchAppId = incoming.switchAppId ?: local.switchAppId,
         psnTitleId = incoming.psnTitleId ?: local.psnTitleId,
         bangumiId = incoming.bangumiId ?: local.bangumiId,
-        platformsCsv = incoming.platformsCsv ?: local.platformsCsv,
+        platformsCsv = mergedPlatformCsv(local, incoming),
         steamPlaytimeMin = maxNullable(local.steamPlaytimeMin, incoming.steamPlaytimeMin),
         psnPlaytimeMin = maxNullable(local.psnPlaytimeMin, incoming.psnPlaytimeMin),
     )
@@ -154,6 +173,19 @@ internal fun mergeOverwrite(local: Game, incoming: Game): Game =
 internal fun mergeGame(local: Game, incoming: Game, mode: RestoreMode): Game = when (mode) {
     RestoreMode.KEEP_EDIT -> mergeKeepEdit(local, incoming)
     RestoreMode.OVERWRITE_MATCHED -> mergeOverwrite(local, incoming)
+}
+
+/** 每个来源（Steam / PSN / 奖杯）各比各的同步时间；一边缺时间时让另一边提供。 */
+private fun pickNewer(localAt: LocalDateTime?, incomingAt: LocalDateTime?): Boolean = when {
+    incomingAt == null -> false
+    localAt == null -> true
+    else -> incomingAt.isAfter(localAt)
+}
+
+/** 平台绑定取并集；只补不删，不能因为旧备份的平台少就降级成本地单平台。 */
+private fun mergedPlatformCsv(local: Game, incoming: Game): String? {
+    val merged = (local.platformSet() + incoming.platformSet()).filter { it != Platform.Multi }.toSet()
+    return GameRepository.platformsToCsv(merged).ifEmpty { local.platformsCsv ?: incoming.platformsCsv }
 }
 
 /**

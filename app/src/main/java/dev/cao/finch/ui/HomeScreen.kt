@@ -1,6 +1,7 @@
 package dev.cao.finch.ui
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
@@ -82,6 +83,7 @@ import dev.cao.finch.ui.design.FinchTextField
 import dev.cao.finch.ui.design.finchClickable
 import dev.cao.finch.ui.theme.FinchShapes
 import java.time.LocalDateTime
+import java.time.LocalDate
 
 
 /** 主页排序：最近游玩（DAO 默认序）/ 总时长 / 评分 / 名称 */
@@ -94,6 +96,7 @@ private enum class HomeSort(val short: String, val full: String) {
 
 /** Android 16+ 的 Live Update 需要用户授权 POST_PROMOTED_NOTIFICATIONS；
  *  未授权时仍走普通常驻通知（系统会记住授权结果） */
+@SuppressLint("InlinedApi")
 private fun ensureLiveUpdatePermission(context: Context) {
     if (Build.VERSION.SDK_INT >= 36 &&
         ContextCompat.checkSelfPermission(
@@ -127,6 +130,8 @@ fun HomeScreen(
     viewModel: FinchViewModel,
     addViewModel: AddGameViewModel,
     initialGameId: Long? = null,
+    initialGameToken: Long = -1L,
+    onInitialGameConsumed: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val games by viewModel.games.collectAsState()
@@ -159,9 +164,10 @@ fun HomeScreen(
     var searchOpen by rememberSaveable { mutableStateOf(false) }
     var filterSheetOpen by rememberSaveable { mutableStateOf(false) }
     // widget 直达：带 initialGameId 进来时一次性打开对应游戏详情
-    LaunchedEffect(initialGameId) {
-        if (initialGameId != null && selectedGameId == null) {
+    LaunchedEffect(initialGameId, initialGameToken) {
+        if (initialGameId != null) {
             selectedGameId = initialGameId
+            onInitialGameConsumed()
         }
     }
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
@@ -172,18 +178,19 @@ fun HomeScreen(
     }
 
     // 本月数据：月份区间与 Flow 都 remember 住，避免每次重组重启收集导致本月卡闪 0
-    val (monthStartMillis, nextMonthMillis) = remember {
-        val monthStart = LocalDateTime.now().withDayOfMonth(1).toLocalDate().atStartOfDay()
+    val today = rememberCurrentDate()
+    val (monthStartMillis, nextMonthMillis) = remember(today.year, today.monthValue) {
+        val monthStart = today.withDayOfMonth(1).atStartOfDay()
         val zone = java.time.ZoneId.systemDefault()
         monthStart.atZone(zone).toInstant().toEpochMilli() to
             monthStart.plusMonths(1).atZone(zone).toInstant().toEpochMilli()
     }
     val thisMonthTotal by remember(monthStartMillis, nextMonthMillis) {
         viewModel.totalBetween(monthStartMillis, nextMonthMillis)
-    }.collectAsState(0L)
+    }.collectRetaining(0L)
     val topMonth by remember(monthStartMillis, nextMonthMillis) {
         viewModel.topGamesWithCover(monthStartMillis, nextMonthMillis)
-    }.collectAsState(initial = emptyList())
+    }.collectRetaining(emptyList())
 
     val selectedGame = games.firstOrNull { it.id == selectedGameId }
     BackHandler(enabled = selectedGame != null) { selectedGameId = null }
@@ -245,6 +252,7 @@ fun HomeScreen(
                 runningGameId = runningGameId,
                 runningPaused = runningPaused,
                 syncing = syncing,
+                today = today,
                 thisMonthTotal = thisMonthTotal,
                 topMonth = topMonth,
                 query = query,
@@ -293,6 +301,7 @@ private fun HomeLibrary(
     runningGameId: Long?,
     runningPaused: Boolean,
     syncing: Boolean,
+    today: LocalDate,
     thisMonthTotal: Long,
     topMonth: List<TopGameRow>,
     query: String,
@@ -378,7 +387,7 @@ private fun HomeLibrary(
                     item(key = "header") {
                         FinchHeader(
                             title = "游戏库",
-                            subtitle = homeSubtitle(games.size, thisMonthTotal),
+                            subtitle = homeSubtitle(games.size, thisMonthTotal, today),
                         )
                     }
                     item(key = "hero") {

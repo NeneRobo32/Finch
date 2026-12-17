@@ -39,6 +39,7 @@ class TimerService : Service() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val db by lazy { (application as FinchApp).database }
+    private val settings by lazy { (application as FinchApp).settings }
 
     /** 串行化 start/stop/restore，避免快速连点时状态竞争 */
     private val mutex = Mutex()
@@ -72,6 +73,7 @@ class TimerService : Service() {
             TimerNotifications.ACTION_STOP -> scope.launch { mutex.withLock { stopTimer() } }
             TimerNotifications.ACTION_PAUSE -> scope.launch { mutex.withLock { pauseTimer() } }
             TimerNotifications.ACTION_RESUME -> scope.launch { mutex.withLock { resumeTimer() } }
+            TimerNotifications.ACTION_RESTORE -> scope.launch { mutex.withLock { restoreOrStop() } }
             else -> scope.launch { mutex.withLock { restoreOrStop() } }
         }
         return START_STICKY
@@ -100,6 +102,7 @@ class TimerService : Service() {
         startedAtMillis = System.currentTimeMillis()
         pauseAccumMs = 0L
         pauseStartedAtMillis = 0L
+        settings.timerHeartbeatAtMillis = System.currentTimeMillis()
         TimerServiceBridge.runningGameId.value = gameId
         TimerServiceBridge.startedAtMillis = startedAtMillis
         TimerServiceBridge.pauseAccumMs = 0L
@@ -120,6 +123,7 @@ class TimerService : Service() {
         TimerServiceBridge.pauseAccumMs = 0L
         TimerServiceBridge.pauseStartedAtMillis = 0L
         TimerServiceBridge.isPaused.value = false
+        settings.timerHeartbeatAtMillis = 0L
         teardownForeground()
         FinchWidgetSync.update(this)
     }
@@ -140,6 +144,7 @@ class TimerService : Service() {
         val now = java.time.LocalDateTime.now()
         db.sessionDao().update(s.copy(pauseStartedAt = now))
         pauseStartedAtMillis = System.currentTimeMillis()
+        settings.timerHeartbeatAtMillis = pauseStartedAtMillis
         TimerServiceBridge.pauseStartedAtMillis = pauseStartedAtMillis
         TimerServiceBridge.isPaused.value = true
         try {
@@ -177,6 +182,7 @@ class TimerService : Service() {
             )
         )
         pauseStartedAtMillis = 0L
+        settings.timerHeartbeatAtMillis = System.currentTimeMillis()
         TimerServiceBridge.pauseStartedAtMillis = 0L
         TimerServiceBridge.pauseAccumMs = pauseAccumMs
         TimerServiceBridge.isPaused.value = false
@@ -215,6 +221,25 @@ class TimerService : Service() {
         pauseAccumMs = resumed.pauseAccumMs
         pauseStartedAtMillis = resumed.pauseStartedAt
             ?.atZone(ZoneId.systemDefault())?.toInstant()?.toEpochMilli() ?: 0L
+        // 孤儿会话：服务曾被杀/设备重启导致心跳过期。未暂停的会话只结算到最后一次心跳，
+        // 不把停机、关机这段空档算成游玩；短时间内的正常服务重建仍继续计时。
+        val nowMs = System.currentTimeMillis()
+        val lastBeat = settings.timerHeartbeatAtMillis
+        if (resumed.pauseStartedAt == null && lastBeat > 0L && nowMs - lastBeat > HEARTBEAT_STALE_MS) {
+            val endMs = lastBeat.coerceIn(startedAtMillis.coerceAtLeast(0L), nowMs)
+            db.sessionDao().update(
+                resumed.copy(
+                    endTime = java.time.Instant.ofEpochMilli(endMs)
+                        .atZone(ZoneId.systemDefault()).toLocalDateTime(),
+                    pauseStartedAt = null,
+                )
+            )
+            settings.timerHeartbeatAtMillis = 0L
+            teardownForeground()
+            FinchWidgetSync.update(this)
+            return
+        }
+        settings.timerHeartbeatAtMillis = nowMs
         TimerServiceBridge.runningGameId.value = game.id
         TimerServiceBridge.startedAtMillis = startedAtMillis
         TimerServiceBridge.pauseAccumMs = pauseAccumMs
@@ -314,6 +339,7 @@ class TimerService : Service() {
                 val minute = elapsedSeconds / 60
                 if (minute != lastMinute) {
                     lastMinute = minute
+                    if (pauseStartedAtMillis <= 0L) settings.timerHeartbeatAtMillis = System.currentTimeMillis()
                     try {
                         TimerNotifications.update(
                             this@TimerService, runningGameName, runningPlatform, startedAtMillis, elapsedSeconds,
@@ -325,9 +351,8 @@ class TimerService : Service() {
                         Log.w("TimerService", "notify denied", se)
                     }
                 }
-                // 审查 P4：只在下一个整分附近醒来一次，不再每秒空转；
-                // 暂停时不推进也不刷新，保持 1 秒轮询等 resume 把时长推回正轨。
-                val waitMs = if (pauseStartedAtMillis > 0) 1_000L else 60_000L - elapsedMs % 60_000L
+                // 整分刷新一次；暂停时不推进，也按分钟休眠，resume 会立即刷新通知/小组件。
+                val waitMs = if (pauseStartedAtMillis > 0) 60_000L else 60_000L - elapsedMs % 60_000L
                 delay(waitMs.coerceIn(250L, 60_000L))
             }
         }
@@ -340,6 +365,11 @@ class TimerService : Service() {
         // START_STICKY 重建后 restoreOrStop() 会重新写入真实状态。
         TimerServiceBridge.reset()
         super.onDestroy()
+    }
+
+    companion object {
+        /** 超过两个整分周期没有心跳，视为服务已死留下的孤儿会话。 */
+        private const val HEARTBEAT_STALE_MS = 2L * 60_000L
     }
 }
 

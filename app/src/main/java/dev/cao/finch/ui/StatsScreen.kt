@@ -119,9 +119,9 @@ fun StatsScreen(viewModel: FinchViewModel) {
         },
     ) { mutableStateOf(YearMonth.now()) }
     // v0.24：年度报告是独立的一整页（纵向叙事），从总结页进入，返回时回到原来的月/年视图
-    var showYearReport by remember { mutableStateOf(false) }
+    var showYearReport by rememberSaveable { mutableStateOf(false) }
     // 审查 B4：期数选择弹层（点标题打开），替代原来那条一直占着三行高的滑杆
-    var pickerOpen by remember { mutableStateOf(false) }
+    var pickerOpen by rememberSaveable { mutableStateOf(false) }
     val allGames by viewModel.games.collectAsState()
     if (showYearReport) {
         YearReportScreen(
@@ -172,7 +172,7 @@ fun StatsScreen(viewModel: FinchViewModel) {
     // v0.26：周几不再跟「当期」走，统一看最近 90 天。
     // v0.27：改成「单独一周」——90 天滚动窗口会把过去几周的五六日也累加进来，
     // 本周五还没到，柱子上却已经有时间了，读起来是错的。这里只取选中的那一周。
-    val today = remember { LocalDate.now() }
+    val today = rememberCurrentDate()
     val thisWeekStart = remember(today) { weekStartOf(today) }
     // 同样是「用户选的位置」，重建后要还在
     var weekStart by rememberSaveable(
@@ -183,6 +183,8 @@ fun StatsScreen(viewModel: FinchViewModel) {
             )
         },
     ) { mutableStateOf(thisWeekStart) }
+    var weekPinned by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(thisWeekStart) { if (!weekPinned) weekStart = thisWeekStart }
     val rhythmFrom = remember(weekStart, zone) {
         weekStart.atStartOfDay(zone).toInstant().toEpochMilli()
     }
@@ -326,7 +328,7 @@ fun StatsScreen(viewModel: FinchViewModel) {
                     mode = mode,
                     weekStart = weekStart,
                     thisWeekStart = thisWeekStart,
-                    onWeekChange = { weekStart = it },
+                    onWeekChange = { weekStart = it; weekPinned = true },
                 )
             }
         }
@@ -339,7 +341,7 @@ fun StatsScreen(viewModel: FinchViewModel) {
                     onScopeChange = { rankScope = it },
                     weekStart = weekStart,
                     thisWeekStart = thisWeekStart,
-                    onWeekChange = { weekStart = it },
+                    onWeekChange = { weekStart = it; weekPinned = true },
                 )
             }
         }

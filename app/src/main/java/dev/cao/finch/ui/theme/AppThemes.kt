@@ -121,7 +121,7 @@ data class AmbientPalette(
 private object Iridescent {
     // Google Glazier Glass / Liquid Glass（浅色）：干净玻璃白 + 酸性蓝紫渐变
     val light = lightColorScheme(
-        primary = Color(0xFF3D7FFF),        // 酸性蓝
+        primary = Color(0xFF2B63E0),        // 酸性蓝压深：配白字 5.30:1，过 AA（原 #3D7FFF 仅 3.70:1）
         onPrimary = Color.White,
         primaryContainer = Color(0xFFDCE7FF),
         onPrimaryContainer = Color(0xFF0A2E6E),
@@ -175,10 +175,10 @@ private object Iridescent {
     val sceneLight = ScenePalette(
         divider = Color(0xFFD9DFE8),
         cardBorder = Color.White.copy(alpha = 0.65f),
-        switchActive = Color(0xFF3D7FFF),
+        switchActive = Color(0xFF2B63E0),
         switchThumb = Color.White,
         numericGlow = Color(0xFF5B8DEF),
-        monthGlow = Color(0xFF3D7FFF),
+        monthGlow = Color(0xFF2B63E0),
     )
     val sceneDark = ScenePalette(
         divider = Color(0xFF2C3540),
@@ -391,9 +391,9 @@ data class FinchColorScheme(
     /**
      * 「小号主题色文字」专用色（2026-11 UI 审查 A2）。
      *
-     * 浅色主题的 primary（#3D7FFF / #0066CC）在 11~13sp 上对比度只有 3.4~3.7:1，达不到 AA 4.5:1。
-     * 小字、徽章、卡片里的「已通关」等强调文字改用这个：向 onSurface 混 28%，
-     * #3D7FFF → 约 #31416E，对比度约 8:1，看起来仍是主题色。
+     * 默认浅色 primary 已压深到 #2B63E0（白字 5.30:1）来满足实底 AA；
+     * 但玻璃上的小字仍需要更稳的对比度。小字、徽章、卡片里的「已通关」等强调文字用这个：
+     * 向 onSurface 混 28%，看起来仍是主题色，同时在浅底上对比度更高。
      * 深色主题的 primary 本来就够亮，直接用原色。
      * 大面积底色（按钮、分段高亮）继续用 primary，不要换成这个。
      */

@@ -10,6 +10,7 @@ import android.graphics.Typeface
 import dev.cao.finch.data.DailyTotal
 import dev.cao.finch.data.TopGameRow
 import java.time.YearMonth
+import java.util.Locale
 import kotlin.math.max
 import kotlin.math.roundToInt
 
@@ -82,7 +83,7 @@ object ReportPoster {
     fun monthCells(daily: List<DailyTotal>, month: YearMonth): List<Float> {
         val byDay = daily.associate { it.day to it.totalMs }
         val values = (1..month.lengthOfMonth()).map { d ->
-            byDay["%04d-%02d-%02d".format(month.year, month.monthValue, d)] ?: 0L
+            byDay[String.format(Locale.ROOT, "%04d-%02d-%02d", month.year, month.monthValue, d)] ?: 0L
         }
         return normalize(values)
     }
@@ -111,7 +112,24 @@ object ReportPoster {
         val pct = (totalMs - prevMs) * 100.0 / prevMs
         if (kotlin.math.abs(pct) < 0.5) return "与上期持平"
         val sign = if (pct > 0) "↑" else "↓"
-        return "$sign ${"%.1f".format(kotlin.math.abs(pct))}%"
+        return "$sign ${String.format(Locale.ROOT, "%.1f", kotlin.math.abs(pct))}%"
+    }
+
+    /**
+     * 月热力格边长：同时受可用宽度和高度约束。
+     * 一个月最多占 6 行（前导空格 + 31 天），只按 7 列算会把格子画到区域外。
+     */
+    internal fun monthHeatmapCellSize(
+        areaWidth: Float,
+        areaHeight: Float,
+        columns: Int = 7,
+        rows: Int = 6,
+        gap: Float = 10f,
+    ): Float {
+        require(columns > 0 && rows > 0) { "columns/rows must be positive" }
+        val byWidth = (areaWidth - gap * (columns - 1)) / columns.toFloat()
+        val byHeight = (areaHeight - gap * (rows - 1)) / rows.toFloat()
+        return minOf(byWidth, byHeight).coerceAtLeast(1f)
     }
 
     /** 英雄区数字：小时取整、分钟补零；不足 1 小时时改成「分钟」 */
@@ -318,10 +336,11 @@ object ReportPoster {
                 canvas.drawRoundRect(rect, 10f, 10f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = heatColor(p, v) })
             }
         } else {
-            // 月视图：7 列网格（首格按当月 1 号是周几留空）
+            // 月视图：7 列 × 最多 6 行网格（首格按当月 1 号是周几留空）。
+            // 格子边长同时按宽、高约束，不能只按宽度算——否则第二行起会整行落在热区外。
             val columns = 7
             val gap = 10f
-            val cellSize = (areaRight - areaLeft - gap * (columns - 1)) / columns
+            val cellSize = monthHeatmapCellSize(areaRight - areaLeft, areaBottom - areaTop, columns = columns, gap = gap)
             val month = YearMonth.of(data.year, data.month)
             val lead = (month.atDay(1).dayOfWeek.value + 6) % 7 // 周一为 0
             cells.forEachIndexed { index, v ->

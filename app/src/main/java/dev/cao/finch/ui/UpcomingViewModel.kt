@@ -57,6 +57,10 @@ class UpcomingViewModel(app: Application) : AndroidViewModel(app) {
     private val _wishlistRefreshing = MutableStateFlow(false)
     val wishlistRefreshing: StateFlow<Boolean> = _wishlistRefreshing
 
+    /** 愿望单刷新失败/离线提示；不再静默结束 */
+    private val _wishlistError = MutableStateFlow<String?>(null)
+    val wishlistError: StateFlow<String?> = _wishlistError
+
     /** 关注去重键：bangumi / steam 优先，否则归一化名字（口径统一在 ReleaseCheckWorker.followKey，单测直测生产口径） */
     fun followKeyOf(entry: UpcomingEntry): String =
         ReleaseCheckWorker.followKey(entry.bangumiId, entry.steamAppId, entry.name)
@@ -87,6 +91,7 @@ class UpcomingViewModel(app: Application) : AndroidViewModel(app) {
                 // 顺手排一次后台检查（应用在前台时立刻有一条兜底判断，不等明天）
                 runCatching {
                     ReleaseCheckWorker.schedule(getApplication())
+                    ReleaseCheckWorker.checkNow(getApplication())
                 }
             }
         }
@@ -141,6 +146,10 @@ class UpcomingViewModel(app: Application) : AndroidViewModel(app) {
              * 「离线时的价」和「现在的价」是两件事，不标时间就是在说假话。
              */
             val staleAt: Long? = null,
+            /** 这份列表属于哪个数据源；切源时不能把旧源条目留在新源标签下 */
+            val source: Source? = null,
+            /** 同源刷新失败时保留旧列表，并在顶部显示这条错误 */
+            val refreshError: String? = null,
         ) : LoadState()
         data class Failed(val message: String, val hadCache: Boolean) : LoadState()
     }
@@ -187,8 +196,10 @@ class UpcomingViewModel(app: Application) : AndroidViewModel(app) {
         refreshJob?.cancel()
         // 审查 C3：已经有内容时不再退回整页转圈，让旧列表留在原地，
         // 只在顶部显示下拉刷新的转圈；首载（Idle/Failed）才铺整页 Loading。
-        if (_state.value is LoadState.Ready) {
+        val previous = _state.value as? LoadState.Ready
+        if (previous != null) {
             _refreshing.value = true
+            _state.value = previous.copy(refreshError = null)
         } else {
             _state.value = LoadState.Loading
         }
@@ -226,19 +237,27 @@ class UpcomingViewModel(app: Application) : AndroidViewModel(app) {
                     }
                     mergeAndPublish(r.entries, r.staleAt)
                 } else if (failReason != null) {
-                    _state.value = LoadState.Failed(
-                        "${sel.label} 加载失败：$failReason",
-                        cacheSp.contains("psn_json"),
-                    )
+                    val msg = "${sel.label} 加载失败：$failReason"
+                    if (previous != null && previous.source == sel) {
+                        // 已有同一数据源的列表：保留它，只在顶部显示错误条，避免一次网络抖动清空页面
+                        _state.value = previous.copy(refreshError = msg)
+                    } else {
+                        _state.value = LoadState.Failed(msg, cacheSp.contains("psn_json"))
+                    }
+                    if (sel == Source.PSN) _wishlistError.value = msg
                 } else {
                     // 源正常返回了空列表：这是空态，不是失败。
                     // 报成「网络或源问题」会让人一直点重试，而其实重试也没用。
                     loaded = emptyList()
-                    _state.value = LoadState.Ready(emptyList(), emptyList())
+                    _state.value = LoadState.Ready(emptyList(), emptyList(), source = sel)
+                    if (sel == Source.PSN) _wishlistError.value = null
                 }
             } finally {
                 // 被取消的旧请求也会走到这里，只有最新一次才把转圈标记关掉
-                if (seq == refreshSeq) _refreshing.value = false
+                if (seq == refreshSeq) {
+                    _refreshing.value = false
+                    if (sel == Source.PSN) _wishlistRefreshing.value = false
+                }
             }
         }
     }
@@ -249,19 +268,28 @@ class UpcomingViewModel(app: Application) : AndroidViewModel(app) {
      */
     fun refreshWishlist() {
         if (_source.value == Source.PSN) {
+            if (_refreshing.value) return
+            _wishlistError.value = null
+            _wishlistRefreshing.value = true
             refresh()
             return
         }
         if (_wishlistRefreshing.value) return
+        _wishlistError.value = null
         viewModelScope.launch {
             _wishlistRefreshing.value = true
             try {
                 val entries = withContext(Dispatchers.IO) {
-                    runCatching { fetchPsnEntries() }.getOrNull()
+                    fetchPsnEntries()
                 }
-                if (entries != null && entries.staleAt == null) {
+                if (entries.staleAt == null) {
                     withContext(Dispatchers.IO) { syncFollowPrices(entries.entries) }
+                } else {
+                    _wishlistError.value = "网络不可用，已显示上次同步的价格"
                 }
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                _wishlistError.value = "刷新价格失败：${friendMsg(e)}"
             } finally {
                 _wishlistRefreshing.value = false
             }
@@ -303,7 +331,17 @@ class UpcomingViewModel(app: Application) : AndroidViewModel(app) {
         for (e in priced) byKey.putIfAbsent(followKeyOf(e), e)
         var changed = 0
         for (f in followDao.all()) {
-            val e = byKey[f.key] ?: continue
+            val e = byKey[f.key]
+            if (e == null) {
+                // 已离开当前折扣/预购 feed 的 PSN 关注：清掉旧价格快照，避免过期折扣永久显示。
+                if (f.source == "psn" && (f.priceText != null || f.basePriceText != null ||
+                        f.discountText != null || f.saleEndIso != null || f.productId != null)
+                ) {
+                    followDao.updatePrice(f.key, null, null, null, null, null)
+                    changed++
+                }
+                continue
+            }
             val saleEndIso = e.saleEndsAt?.toString()
             if (f.priceText == e.priceText && f.basePriceText == e.basePriceText &&
                 f.discountText == e.discountText && f.saleEndIso == saleEndIso &&
@@ -334,6 +372,8 @@ class UpcomingViewModel(app: Application) : AndroidViewModel(app) {
     fun setSource(s: Source) {
         if (_source.value == s) return
         _source.value = s
+        // 旧源列表不能挂到新源标签下：切源先回到 Loading，再拉新源。
+        _state.value = LoadState.Loading
         refresh()
     }
 
@@ -508,7 +548,7 @@ class UpcomingViewModel(app: Application) : AndroidViewModel(app) {
         loaded = display
         // 上限 300 条（全年展示足够，渲染不卡；排序后取前 N）
         val capped = if (display.size > 300) display.take(300) else display
-        _state.value = LoadState.Ready(capped, all, staleAt)
+        _state.value = LoadState.Ready(capped, all, staleAt, source = sel, refreshError = null)
     }
 
     /** 一键入库 */

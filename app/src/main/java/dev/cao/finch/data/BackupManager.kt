@@ -3,6 +3,7 @@ package dev.cao.finch.data
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.net.Uri
+import androidx.room.withTransaction
 import dev.cao.finch.FinchApp
 import org.json.JSONObject
 import java.io.File
@@ -37,6 +38,10 @@ object BackupManager {
     /** 单份备份解压上限：正常库 < 50MB，留 4 倍余量。审查 S3 */
     private const val MAX_DB_BYTES = 200L * 1024 * 1024
 
+    /** 原始 zip 与 meta 条目的大小上限：zip 会先落缓存，meta 会进堆，不能等解压后再判断 */
+    internal const val MAX_ARCHIVE_BYTES = 200L * 1024 * 1024
+    private const val MAX_META_BYTES = 64L * 1024
+
     /** 备份必备核心表全集（release_follows 自 DB 12 起才有） */
     private val CORE_TABLES = listOf("games", "play_sessions", "playtime_snapshots", "release_follows")
 
@@ -56,46 +61,41 @@ object BackupManager {
     }
 
     /** 导出到 SAF Uri（用户通过系统文件选择器选位置），返回写入的字节数 */
-    fun export(context: Context, db: FinchDatabase, target: Uri): Long {
+    suspend fun export(context: Context, db: FinchDatabase, target: Uri): Long {
         val out = context.contentResolver.openOutputStream(target)
             ?: throw IOException("无法写入所选位置")
         return out.use { writeBackupZip(context, db, it) }
     }
 
-    /** 导出成字节数组（v0.25 WebDAV 上传用）：与 [export] 同一套打包流程，只是写进内存 */
-    fun exportBytes(context: Context, db: FinchDatabase): ByteArray =
-        java.io.ByteArrayOutputStream().use { out ->
-            writeBackupZip(context, db, out)
-            out.toByteArray()
-        }
+    /** 导出到本地临时 zip（WebDAV 上传用）：全程流式写文件，避免整库 ByteArray 进堆。 */
+    suspend fun exportToFile(context: Context, db: FinchDatabase, target: File): Long =
+        target.outputStream().buffered().use { writeBackupZip(context, db, it) }
 
-    /**
-     * 从字节数组恢复（v0.25 WebDAV 下载用）：先落成临时文件，再走与本地导入完全相同的
-     * 校验 → 解包 → 关库 → 覆盖 → 重启流程（成功路径不返回）。
-     */
-    fun restoreFromBytes(context: Context, db: FinchDatabase, bytes: ByteArray) {
-        val tmp = File(context.cacheDir, "cloud-$DB_NAME")
-        tmp.writeBytes(bytes)
-        try {
-            restoreFromZip(context, db, tmp)
-        } finally {
-            tmp.delete()
-        }
+    /** 从任意 zip 文件恢复；调用方负责临时文件生命周期。 */
+    fun restoreFromFile(context: Context, db: FinchDatabase, zipFile: File) {
+        restoreFromZip(context, db, zipFile)
     }
 
     /** 自动备份（v0.16）：整库 zip 写应用私有目录，保留最近 [AUTO_BACKUP_KEEP] 份，返回写入字节数 */
-    fun autoBackup(context: Context, db: FinchDatabase): Long {
+    suspend fun autoBackup(context: Context, db: FinchDatabase): Long {
         val dir = File(context.filesDir, AUTO_BACKUP_DIR).apply { mkdirs() }
         // 文件名含定长时间戳：按名排序即按时间排序（保留策略与最近份选取共用该口径）
         val stamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss"))
         val target = File(dir, "finch-auto-$stamp.zip")
+        val tmp = File(dir, "finch-auto-$stamp.zip.tmp")
         val bytes = try {
-            target.outputStream().use { writeBackupZip(context, db, it) }
+            val written = tmp.outputStream().buffered().use { writeBackupZip(context, db, it) }
+            if (!tmp.renameTo(target)) {
+                tmp.copyTo(target, overwrite = true)
+                tmp.delete()
+            }
+            written
         } catch (e: Exception) {
-            target.delete() // 半截 zip 不留在备份目录，免得恢复时踩雷
+            tmp.delete() // 半截 zip 不留在备份目录，免得恢复时踩雷
+            if (!target.exists() || target.length() == 0L) target.delete()
             throw e
         }
-        pruneAutoBackups(dir.listFiles()?.toList() ?: emptyList(), AUTO_BACKUP_KEEP).forEach { it.delete() }
+        pruneAutoBackups(autoBackupFiles(context), AUTO_BACKUP_KEEP).forEach { it.delete() }
         return bytes
     }
 
@@ -104,17 +104,32 @@ object BackupManager {
         files.sortedBy { it.name }.dropLast(keep.coerceAtLeast(0))
 
     /** 最近一份自动备份（没有则 null） */
-    fun latestAutoBackup(context: Context): File? =
-        File(context.filesDir, AUTO_BACKUP_DIR).listFiles()?.maxByOrNull { it.name }
+    private fun autoBackupFiles(context: Context): List<File> =
+        File(context.filesDir, AUTO_BACKUP_DIR).listFiles()?.filter {
+            it.isFile && it.name.startsWith("finch-auto-") && it.name.endsWith(".zip")
+        } ?: emptyList()
+
+    fun latestAutoBackup(context: Context): File? = autoBackupFiles(context).maxByOrNull { it.name }
 
     /** 从最近一份自动备份恢复：校验 → 整库替换 → 重启应用（成功路径不返回） */
     fun restoreLatestAutoBackup(context: Context, db: FinchDatabase) {
-        val latest = latestAutoBackup(context) ?: throw IOException("还没有自动备份")
-        restoreFromZip(context, db, latest)
+        val candidates = autoBackupFiles(context).sortedByDescending { it.name }
+        if (candidates.isEmpty()) throw IOException("还没有自动备份")
+        var lastError: Exception? = null
+        for (candidate in candidates) {
+            try {
+                validate(candidate) // 先只读校验；只有通过后才允许关库替换
+                restoreFromZip(context, db, candidate)
+                return
+            } catch (e: Exception) {
+                lastError = e
+            }
+        }
+        throw IOException("自动备份都不可用：${lastError?.message ?: "未知错误"}", lastError)
     }
 
     /** 备份打包主流程：一致性快照 + zip（finch.db + meta.json），返回写入的字节数 */
-    private fun writeBackupZip(context: Context, db: FinchDatabase, out: OutputStream): Long {
+    private suspend fun writeBackupZip(context: Context, db: FinchDatabase, out: OutputStream): Long {
         val dbFile = context.getDatabasePath(DB_NAME)
         if (!dbFile.exists()) throw IOException("数据库文件不存在")
         // 一致性快照：优先 VACUUM INTO（SQLite 3.27+），checkpoint 与拷贝之间不会撕裂；
@@ -139,21 +154,43 @@ object BackupManager {
                 .put("schemaVersion", db.openHelper.writableDatabase.version)
                 .put("exportedAt", LocalDateTime.now().toString())
             val metaBytes = meta.toString().toByteArray(Charsets.UTF_8)
-            ZipOutputStream(out).use { zip ->
-                zip.putNextEntry(ZipEntry(DB_ENTRY))
-                val src = if (useSnapshot) snapshot else dbFile
-                src.inputStream().use { it.copyTo(zip) }
-                zip.closeEntry()
-                written += src.length()
-                zip.putNextEntry(ZipEntry(META_ENTRY))
-                zip.write(metaBytes)
-                zip.closeEntry()
-                written += metaBytes.size
+            suspend fun writeZip(src: File) {
+                ZipOutputStream(out).use { zip ->
+                    zip.putNextEntry(ZipEntry(DB_ENTRY))
+                    src.inputStream().buffered().use { it.copyTo(zip) }
+                    zip.closeEntry()
+                    written += src.length()
+                    zip.putNextEntry(ZipEntry(META_ENTRY))
+                    zip.write(metaBytes)
+                    zip.closeEntry()
+                    written += metaBytes.size
+                }
+            }
+            if (useSnapshot) {
+                writeZip(snapshot)
+            } else {
+                // 旧 SQLite 没有 VACUUM INTO：先完整 checkpoint 并检查结果，再在同一 Room
+                // 写事务内复制主库，阻断拷贝期间的并发写入。checkpoint 失败就明确报错，绝不静默导坏包。
+                checkpointTruncate(db)?.let { throw IOException("备份导出失败：数据库 checkpoint 未完成（$it）") }
+                db.withTransaction { writeZip(dbFile) }
             }
             return written
         } finally {
             snapshot.delete()
         }
+    }
+
+    /** 执行 TRUNCATE checkpoint；成功返回 null，失败返回可读原因。旧版/非 WAL 库允许无日志。 */
+    private fun checkpointTruncate(db: FinchDatabase): String? = try {
+        db.openHelper.writableDatabase.query("PRAGMA wal_checkpoint(TRUNCATE)").use { c ->
+            if (!c.moveToFirst()) return "无返回"
+            val busy = c.getInt(0)
+            val log = if (c.columnCount > 1) c.getInt(1) else 0
+            val done = if (c.columnCount > 2) c.getInt(2) else log
+            if (busy != 0) "busy=$busy" else if (log > 0 && done != log) "checkpointed=$done/$log" else null
+        }
+    } catch (e: Exception) {
+        e.message ?: e.javaClass.simpleName
     }
 
     /**
@@ -163,10 +200,10 @@ object BackupManager {
     fun restore(context: Context, db: FinchDatabase, source: Uri) {
         // SAF 流只能顺序读一次，先落成临时文件再校验、再覆盖
         val tmp = File(context.cacheDir, "restore-$DB_NAME")
-        context.contentResolver.openInputStream(source)?.use { input ->
-            tmp.outputStream().use { input.copyTo(it) }
-        } ?: throw IOException("无法读取所选文件")
         try {
+            context.contentResolver.openInputStream(source)?.use { input ->
+                tmp.outputStream().use { output -> copyLimited(input, output, MAX_ARCHIVE_BYTES, "所选备份文件") }
+            } ?: throw IOException("无法读取所选文件")
             restoreFromZip(context, db, tmp)
         } finally {
             tmp.delete()
@@ -186,8 +223,12 @@ object BackupManager {
         val extracted = unzipDb(zipFile, context.cacheDir)
         val dbFile = context.getDatabasePath(DB_NAME)
         db.close()
+        val oldBackup = File(dbFile.parentFile, "$DB_NAME.bak")
+        oldBackup.delete()
+        val hadOld = dbFile.exists()
+        val movedOld = hadOld && dbFile.renameTo(oldBackup)
         try {
-            dbFile.delete()
+            if (hadOld && !movedOld) dbFile.delete()
             if (!extracted.renameTo(dbFile)) {
                 // rename 跨目录可能失败，退化成复制
                 extracted.copyTo(dbFile, overwrite = true)
@@ -196,7 +237,13 @@ object BackupManager {
             // 清掉旧 WAL/SHM，避免旧事务日志污染新库
             File(dbFile.parentFile, "$DB_NAME-wal").delete()
             File(dbFile.parentFile, "$DB_NAME-shm").delete()
+            oldBackup.delete()
         } catch (e: Exception) {
+            // 替换失败尽量恢复旧库；Room 已关闭，仍重启让下一次启动重新挂载。
+            runCatching {
+                dbFile.delete()
+                if (movedOld && oldBackup.exists()) oldBackup.renameTo(dbFile)
+            }
             // 替换阶段失败时 Room 已关死、进程内无法自愈：重启兜底，绝不留半死状态
             restartApp(context)
             throw IOException("恢复失败，请重新导入备份", e)
@@ -247,7 +294,7 @@ object BackupManager {
                 while (true) {
                     val entry = zip.nextEntry ?: break
                     if (entry.name == META_ENTRY) {
-                        val text = zip.readBytes().toString(Charsets.UTF_8)
+                        val text = readEntryLimited(zip, MAX_META_BYTES, META_ENTRY).toString(Charsets.UTF_8)
                         zip.closeEntry()
                         return JSONObject(text)
                     }
@@ -264,6 +311,35 @@ object BackupManager {
     private fun SQLiteDatabase.hasTable(name: String): Boolean =
         rawQuery("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", arrayOf(name))
             .use { it.moveToFirst() }
+
+    /** 从当前 zip entry 最多读 limit 字节；超过立即报错，防压缩炸弹/OOM。 */
+    internal fun readEntryLimited(zip: ZipInputStream, limit: Long, label: String): ByteArray {
+        val out = java.io.ByteArrayOutputStream()
+        val buf = ByteArray(8 * 1024)
+        var total = 0L
+        while (true) {
+            val n = zip.read(buf)
+            if (n < 0) break
+            total += n
+            if (total > limit) throw IOException("$label 异常（超过 ${limit / 1024}KB），已中止")
+            out.write(buf, 0, n)
+        }
+        return out.toByteArray()
+    }
+
+    /** 把输入流复制到输出，累计超过 limit 立即抛异常（不会等整个文件落盘）。 */
+    internal fun copyLimited(input: java.io.InputStream, output: OutputStream, limit: Long, label: String): Long {
+        val buf = ByteArray(64 * 1024)
+        var total = 0L
+        while (true) {
+            val n = input.read(buf)
+            if (n < 0) break
+            total += n
+            if (total > limit) throw IOException("$label 异常（超过 ${limit / 1024 / 1024}MB），已中止")
+            output.write(buf, 0, n)
+        }
+        return total
+    }
 
     /**
      * 从 zip 里解出 finch.db 到 dir，找不到该条目或 zip 损坏则抛异常。

@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -28,6 +29,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.fastCoerceIn
@@ -63,9 +65,12 @@ fun LiquidBottomTabs(
     accentColor: Color = Color(0xFF0088FF),
     containerColor: Color = Color(0xFFFAFAFA).copy(0.4f),
     isLightTheme: Boolean = !isSystemInDarkTheme(),
+    /** 底栏外高；大字模式由调用方抬高，内部选中片同步减去 8dp 上下内边距 */
+    height: Dp = 64.dp,
     content: @Composable RowScope.() -> Unit
 ) {
     val tabsBackdrop = rememberLayerBackdrop()
+    val innerHeight = height - 8.dp
 
     BoxWithConstraints(
         modifier,
@@ -174,7 +179,8 @@ fun LiquidBottomTabs(
                     onDrawSurface = { drawRect(containerColor) }
                 )
                 .then(interactiveHighlight.modifier)
-                .height(64f.dp)
+                .selectableGroup()
+                .height(height)
                 .fillMaxWidth()
                 .padding(4f.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -213,7 +219,7 @@ fun LiquidBottomTabs(
                         onDrawSurface = { drawRect(containerColor) }
                     )
                     .then(interactiveHighlight.modifier)
-                    .height(56f.dp)
+                    .height(innerHeight)
                     .fillMaxWidth()
                     .padding(horizontal = 4f.dp)
                     .graphicsLayer(colorFilter = ColorFilter.tint(accentColor)),
@@ -283,7 +289,7 @@ fun LiquidBottomTabs(
                         drawRect(Color.Black.copy(alpha = 0.05f * progress))
                     }
                 )
-                .height(56f.dp)
+                .height(innerHeight)
                 .fillMaxWidth(1f / tabsCount)
         )
     }

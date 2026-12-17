@@ -10,10 +10,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.composed
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 
 /**
@@ -72,7 +74,13 @@ fun Modifier.finchEnter(
     val scaledStep = FinchMotion.ms(step.toInt())
     LaunchedEffect(Unit) {
         val index = staggerIndex(effectiveOrder)
-        if (index > 0) delay(index * scaledStep.toLong())
+        // 跟随系统「移除动画」设置：系统动画倍率为 0 时不能还先藏 0–600ms 再突然出现。
+        // Recomposer 会把 MotionDurationScale 放进效果协程的上下文里。
+        val systemScale = currentCoroutineContext()[MotionDurationScale]?.scaleFactor ?: 1f
+        val waitMs = index * scaledStep.toLong()
+        if (waitMs > 0L && systemScale > 0f) {
+            delay((waitMs * systemScale).toLong())
+        }
         shown = true
     }
 

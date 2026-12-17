@@ -8,9 +8,11 @@ import dev.cao.finch.data.Game
 import dev.cao.finch.data.GameStatsRow
 import dev.cao.finch.data.GameStatus
 import dev.cao.finch.data.PlatinumWatch
+import dev.cao.finch.data.PsnAuthGuard
 import dev.cao.finch.data.SessionWithGame
 import dev.cao.finch.data.SessionNote
 import dev.cao.finch.data.SyncEngine
+import dev.cao.finch.data.SyncGate
 import dev.cao.finch.data.snapRefForCompleted
 import dev.cao.finch.timer.TimerServiceBridge
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -19,6 +21,10 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.time.LocalDateTime
 
 class FinchViewModel(app: Application) : AndroidViewModel(app) {
@@ -26,6 +32,7 @@ class FinchViewModel(app: Application) : AndroidViewModel(app) {
     internal val gameDao = db.gameDao()
     private val sessionDao = db.sessionDao()
     internal val settings = (app as FinchApp).settings
+    private val gameUpdateMutex = Mutex()
 
     val games: StateFlow<List<Game>> = gameDao.observeAllByRecentPlay()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -59,6 +66,8 @@ class FinchViewModel(app: Application) : AndroidViewModel(app) {
     fun steamTotalMinutes() = sessionDao.observeSteamTotalMinutes().map { it ?: 0L }
 
     fun deleteGame(id: Long) {
+        // 正在计时的游戏不能直接删：计时服务还持有会话 id，删掉会留下幽灵通知。
+        if (TimerServiceBridge.runningGameId.value == id) return
         viewModelScope.launch { gameDao.deleteById(id) }
     }
 
@@ -77,7 +86,10 @@ class FinchViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 按当前库里的值做字段级更新（setter 共用的读写样板；transform 允许 suspend 以便联动查库） */
     internal suspend fun updateGame(id: Long, transform: suspend (Game) -> Game) {
-        gameDao.byId(id)?.let { gameDao.update(transform(it)) }
+        // 同进程的读改写串行化：连续点收藏/状态/评分不会互相用旧整行快照覆盖。
+        gameUpdateMutex.withLock {
+            gameDao.byId(id)?.let { gameDao.update(transform(it)) }
+        }
     }
 
     fun toggleFavorite(id: Long) {
@@ -237,6 +249,10 @@ class FinchViewModel(app: Application) : AndroidViewModel(app) {
     /** 下拉刷新：手动同步 Steam + Switch，完成后 message 事件通知 UI */
     fun syncNow() {
         if (_syncing.value) return // 同步中不重复触发
+        if (SyncGate.running.value) {
+            viewModelScope.launch { _syncMessage.emit("已有同步正在进行，请稍后再试") }
+            return
+        }
         _syncing.value = true
         viewModelScope.launch {
             try {
@@ -273,15 +289,28 @@ class FinchViewModel(app: Application) : AndroidViewModel(app) {
                     try {
                         // v0.27：同步前记下谁还没白金，同步后挑出「刚拿到」的那款弹庆祝
                         val before = PlatinumWatch.snapshot(gameDao)
-                        val r = SyncEngine.runPSN(db, settings.psnRefreshToken) { t ->
+                        val psnToken = settings.psnRefreshToken
+                        val authGen = PsnAuthGuard.begin()
+                        val r = SyncEngine.runPSN(db, psnToken) { t ->
                             // 轮换后的 token 立即落盘：后续拉取失败也不掉登录
-                            settings.psnRefreshToken = t.refreshToken.ifBlank { settings.psnRefreshToken }
-                            settings.psnRefreshExpiresAtMillis = t.refreshExpiresAtMillis
+                            withContext(Dispatchers.IO) {
+                                PsnAuthGuard.persistIfCurrent(
+                                    authGen, psnToken, settings,
+                                    t.refreshToken.ifBlank { psnToken }, t.refreshExpiresAtMillis,
+                                )
+                            }
                         }
-                        settings.psnRefreshToken = r.refreshTokenOut
-                        settings.psnRefreshExpiresAtMillis = r.refreshExpiresAtMillis
-                        parts += "PSN +${r.sessionsAdded}条"
-                        PlatinumWatch.scan(gameDao, settings, before)
+                        val stillCurrent = withContext(Dispatchers.IO) {
+                            PsnAuthGuard.persistIfCurrent(
+                                authGen, psnToken, settings, r.refreshTokenOut, r.refreshExpiresAtMillis,
+                            )
+                        }
+                        if (stillCurrent) {
+                            parts += "PSN +${r.sessionsAdded}条"
+                            PlatinumWatch.scan(gameDao, settings, before)
+                        } else {
+                            parts += "PSN 已退出，丢弃本次结果"
+                        }
                     } catch (e: Exception) {
                         parts += "PSN ✗(${e.message?.take(60)})"
                     }

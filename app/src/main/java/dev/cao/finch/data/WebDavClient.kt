@@ -1,6 +1,7 @@
 package dev.cao.finch.data
 
 import java.io.IOException
+import java.io.File
 import java.net.URLDecoder
 import java.net.URLEncoder
 import kotlinx.coroutines.Dispatchers
@@ -8,6 +9,7 @@ import kotlinx.coroutines.runInterruptible
 import okhttp3.Credentials
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.asRequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 
 /**
@@ -19,7 +21,8 @@ import okhttp3.RequestBody.Companion.toRequestBody
  *
  * 认证只支持 HTTP Basic（Nextcloud / 群晖 / Box /坚果云都接受应用密码），
  * 因此**必须走 https**：明文 Basic 走 http 等于把密码写在信封上。
- * v0.29.4（审查 S1）：改为私网 http 放行、公网 http 拒绝，见 [normalizeBase]。
+ * Android 9+ 默认也禁止 cleartext，私网 http 既绕不过系统策略、又容易误配，
+ * 所以统一只接受 https；地址规范化见 [normalizeBase]。
  */
 internal object WebDavClient {
 
@@ -34,41 +37,21 @@ internal object WebDavClient {
 
     /**
      * 归一化目录地址（纯函数，单测直接调用）：
-     * 去空白 → 补协议（缺省 https://）→ 确保以单个 `/` 结尾 → 校验 scheme。
+     * 去空白 → 合法 URL 必须明确或补 https → 确保以单个 `/` 结尾 → 强制 https 且 host 非空。
      *
-     * 审查 S1：https 直接放行；http 只在 localhost / 私网段允许（局域网自签端口是常见用法），
-     * 公网 http 直接拒绝 —— Basic 认证在 http 下等于把密码抄在信封上，
-     * 而出网的内容是整个游玩历史数据库。
+     * 不再允许任何明文 http：除了 Basic 凭据会明文出网，targetSdk 36 在 Android 9+
+     * 本身也会拦截 cleartext，旧版“私网 http 白名单”在真机上根本不可用。
      */
     fun normalizeBase(raw: String): String {
         val trimmed = raw.trim()
         if (trimmed.isEmpty()) return ""
-        val withScheme = when {
-            trimmed.startsWith("https://", ignoreCase = true) -> trimmed
-            trimmed.startsWith("http://", ignoreCase = true) -> trimmed
-            else -> "https://$trimmed"
+        val withScheme = if (trimmed.contains("://")) trimmed else "https://$trimmed"
+        val uri = runCatching { java.net.URI(withScheme) }.getOrNull()
+            ?: throw IllegalArgumentException("云端地址格式不对，示例：https://dav.example.com/finch/")
+        require(uri.scheme.equals("https", ignoreCase = true) && !uri.host.isNullOrBlank()) {
+            "云端地址必须使用 https（Basic 认证在 http 下会明文泄露），示例：https://dav.example.com/finch/"
         }
-        val normalized = withScheme.trimEnd('/') + "/"
-        require(isTransportSafe(normalized)) {
-            "公网地址必须用 https（Basic 认证在 http 下是明文），请改填 https:// 开头的地址"
-        }
-        return normalized
-    }
-
-    /** http 只允许 localhost / 私网段（RFC1918 + 链路本地），其余 scheme 一律放行 */
-    internal fun isTransportSafe(url: String): Boolean {
-        if (!url.startsWith("http://", ignoreCase = true)) return true
-        val host = runCatching {
-            java.net.URI(url).host?.lowercase().orEmpty()
-        }.getOrDefault("")
-        if (host.isEmpty()) return false
-        if (host == "localhost" || host == "127.0.0.1" || host == "::1") return true
-        if (host.startsWith("192.168.") || host.startsWith("10.") || host.startsWith("169.254.")) return true
-        if (host.startsWith("172.")) {
-            val second = host.split('.').getOrNull(1)?.toIntOrNull() ?: return false
-            return second in 16..31
-        }
-        return false
+        return withScheme.trimEnd('/') + "/"
     }
 
     /** Basic 认证头（纯函数，单测直接调用；委托给 OkHttp 的实现避免自己拼错 base64 口径） */
@@ -126,12 +109,12 @@ internal object WebDavClient {
         })
     }
 
-    /** 上传一个文件（覆盖同名文件），返回写入字节数 */
-    suspend fun upload(config: Config, name: String, bytes: ByteArray): Int = runInterruptible(Dispatchers.IO) {
+    /** 上传一个本地 zip 文件（覆盖同名文件），返回文件字节数；用流式 RequestBody，避免整包进堆。 */
+    suspend fun upload(config: Config, name: String, file: File): Long = runInterruptible(Dispatchers.IO) {
         val request = Request.Builder()
             .url(fileUrl(config.baseUrl, name))
             .header("Authorization", authHeader(config.username, config.password))
-            .put(bytes.toRequestBody(ZIP_MIME))
+            .put(file.asRequestBody(ZIP_MIME))
             .build()
         HttpClients.shared.newCall(request).execute().use { resp ->
             if (!resp.isSuccessful) {
@@ -143,7 +126,7 @@ internal object WebDavClient {
                 })
             }
         }
-        bytes.size
+        file.length()
     }
 
     /** 列出目录下的备份文件（Depth: 1） */
@@ -163,10 +146,10 @@ internal object WebDavClient {
     private const val MAX_DOWNLOAD_BYTES = 200L * 1024 * 1024
 
     /**
-     * 下载指定文件；不存在抛异常由调用方给文案。
-     * 审查 S3：改成边读边累计并封顶，满额即中止，避免云端被替换成超大文件时整包躺进堆里。
+     * 下载指定文件到本地临时文件；不存在抛异常由调用方给文案。
+     * 流式落盘 + 累计封顶，避免云端文件被换成超大文件时整包躺进堆里、或写爆缓存。
      */
-    suspend fun download(config: Config, name: String): ByteArray = runInterruptible(Dispatchers.IO) {
+    suspend fun downloadTo(config: Config, name: String, target: File): Long = runInterruptible(Dispatchers.IO) {
         val request = Request.Builder()
             .url(fileUrl(config.baseUrl, name))
             .header("Authorization", authHeader(config.username, config.password))
@@ -185,19 +168,27 @@ internal object WebDavClient {
             if (body.contentLength() > MAX_DOWNLOAD_BYTES) {
                 throw IOException("云端文件异常（超过 200MB），已中止")
             }
-            val sink = java.io.ByteArrayOutputStream()
-            body.byteStream().use { input ->
-                val buf = ByteArray(64 * 1024)
-                var total = 0L
-                while (true) {
-                    val n = input.read(buf)
-                    if (n < 0) break
-                    total += n
-                    if (total > MAX_DOWNLOAD_BYTES) throw IOException("云端文件异常（超过 200MB），已中止")
-                    sink.write(buf, 0, n)
+            try {
+                body.byteStream().use { input ->
+                    target.outputStream().use { output ->
+                        val buf = ByteArray(64 * 1024)
+                        var total = 0L
+                        while (true) {
+                            val n = input.read(buf)
+                            if (n < 0) break
+                            total += n
+                            if (total > MAX_DOWNLOAD_BYTES) {
+                                throw IOException("云端文件异常（超过 200MB），已中止")
+                            }
+                            output.write(buf, 0, n)
+                        }
+                        return@runInterruptible total
+                    }
                 }
+            } catch (e: Exception) {
+                target.delete()
+                throw e
             }
-            sink.toByteArray()
         }
     }
 

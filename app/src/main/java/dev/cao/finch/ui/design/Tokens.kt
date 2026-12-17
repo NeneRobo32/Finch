@@ -149,15 +149,18 @@ fun Modifier.finchClickable(
 ): Modifier = composed {
     val source = interactionSource ?: remember { MutableInteractionSource() }
     val pressed by source.collectIsPressedAsState()
-    val scale by androidx.compose.animation.core.animateFloatAsState(
+    // 保留 graphicsLayer（按压/抬手时切换 modifier 链会重置手势），但把 State 的读取
+    // 留在绘制阶段：弹簧每帧只失效图层，不再让整个点击链逐帧重组。
+    val scale = androidx.compose.animation.core.animateFloatAsState(
         targetValue = if (pressed && enabled) 0.97f else 1f,
         animationSpec = FinchMotion.press(),
         label = "finchPress",
     )
     this
         .graphicsLayer {
-            scaleX = scale
-            scaleY = scale
+            val value = scale.value
+            scaleX = value
+            scaleY = value
         }
         .then(
             if (onLongClick != null) {

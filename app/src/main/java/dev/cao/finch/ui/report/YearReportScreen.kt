@@ -75,7 +75,7 @@ import kotlin.math.roundToInt
  * 年度报告（v0.24）：把一整年的记录摊成一篇可往下读的「年终总结」。
  *
  * 与总结页的区别是叙事而不是查询：总结页选月份/年份看切片，这里固定是某一年、
- * 从上到下讲完——总量、节律、通关了什么、今年入了什么货、库里还剩多少。
+ * 从上到下讲完——总量、节律、通关了什么、本年入了什么货、库里还剩多少。
  * 数据查询全部复用 [FinchViewModel] 的既有方法，不新增 DAO。
  */
 @Composable
@@ -211,11 +211,11 @@ fun YearReportScreen(
             }
         }
 
-        // 今年通关的清单：有内容才出现
+        // 本年通关的清单：有内容才出现
         if (doneGames.isNotEmpty()) {
             item {
                 FinchCard(
-                    title = "今年通关",
+                    title = "本年通关",
                     icon = Icons.Filled.EmojiEvents,
                     titleExtra = "${doneGames.size} 款",
                 ) {
@@ -279,7 +279,7 @@ fun YearReportScreen(
             ) {
                 Text(
                     buildString {
-                        append("今年入库 ${added.size} 款，通关 ${doneGames.size} 款")
+                        append("本年入库 ${added.size} 款，通关 ${doneGames.size} 款")
                         if (doneGames.isNotEmpty() && added.isNotEmpty()) {
                             when {
                                 added.size > doneGames.size -> append("，进得比清得快。")

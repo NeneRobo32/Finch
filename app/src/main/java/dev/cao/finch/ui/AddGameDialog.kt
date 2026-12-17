@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.VideogameAsset
@@ -84,10 +85,16 @@ internal fun AddGameDialog(addViewModel: AddGameViewModel, onDismiss: () -> Unit
                 onValueChange = {
                     query = it
                     selectedItem = null
+                    addViewModel.onQueryChanged(it)
                 },
                 label = "游戏名（中英文皆可）",
                 modifier = Modifier.weight(1f),
                 keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = {
+                    if (query.isNotBlank() && state !is AddGameViewModel.SearchState.Searching) {
+                        addViewModel.search(query)
+                    }
+                }),
             )
             Spacer(Modifier.width(FinchSpace.sm))
             FinchIconButton(

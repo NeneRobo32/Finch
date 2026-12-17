@@ -1,6 +1,7 @@
 package dev.cao.finch.data
 
 import okhttp3.Request
+import kotlinx.coroutines.runInterruptible
 
 /**
  * Switch TitleID → Nlib 官方条目（Nlib API，ghost-land 开源 REST，无需凭证）。
@@ -69,24 +70,28 @@ object SwitchTitleClient {
      * 按 TitleID 取 Nlib 官方条目；非法/未知/失败返回 null（调用方回退老链路）。
      * 查空且是 update 形态时自动回退本体再查一次。
      */
-    fun fetchEntry(switchAppId: String?): NlibEntry? {
+    suspend fun fetchEntry(switchAppId: String?): NlibEntry? {
         val tid = normalizeTitleId(switchAppId) ?: return null
         return fetchByTid(tid) ?: baseTitleId(tid)?.let { fetchByTid(it) }
     }
 
-    private fun fetchByTid(tid: String): NlibEntry? {
+    private suspend fun fetchByTid(tid: String): NlibEntry? {
         val req = Request.Builder()
             .url("$BASE/nx/$tid?fields=name,publisher,releaseDate,type,isDemo,icon")
             .header("User-Agent", UA)
             .build()
         val json = try {
-            client.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return null
-                resp.body?.string() ?: return null
+            runInterruptible {
+                client.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) return@runInterruptible null
+                    resp.body?.string()
+                }
             }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (_: Exception) {
             return null
-        }
+        } ?: return null
         return parseEntry(json)
     }
 
@@ -105,14 +110,18 @@ object SwitchTitleClient {
         } catch (_: Exception) {
             return null
         }
-        val name = pickName(o.optString("name")) ?: return null
+        fun str(key: String): String? {
+            if (!o.has(key) || o.isNull(key)) return null
+            return o.optString(key).trim().takeIf { it.isNotEmpty() && it != "null" }
+        }
+        val name = pickName(str("name")) ?: return null
         return NlibEntry(
             name = name,
-            publisher = o.optString("publisher").takeIf { it.isNotBlank() },
-            releaseDate = o.optString("releaseDate").takeIf { it.isNotBlank() },
-            type = o.optString("type").takeIf { it.isNotBlank() },
+            publisher = str("publisher"),
+            releaseDate = str("releaseDate"),
+            type = str("type"),
             isDemo = o.optBoolean("isDemo", false),
-            iconUrl = o.optString("icon").takeIf { it.isNotBlank() },
+            iconUrl = str("icon"),
         )
     }
 }

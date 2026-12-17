@@ -53,4 +53,16 @@ class PsnTitlePageTest {
         assertTrue(empty.titles.isEmpty())
         assertEquals(5, empty.nextOffset)
     }
+
+    @Test
+    fun `显式null字段不会被读成字符串null`() {
+        val body = """{"titles":[{"titleId":null,"name":null,"category":null,"imageUrl":null,"playDuration":null,"lastPlayedDateTime":null}],"nextOffset":0}"""
+        val t = PsnClient.parseTitlePage(body).titles[0]
+        assertNull(t.titleId)
+        assertNull(t.category)
+        assertNull(t.imageUrl)
+        assertNull(t.lastPlayedEpochMillis)
+        assertEquals(0L, t.totalMinutes)
+        assertTrue(PsnClient.isPlayableCategory(t.category)) // 缺 category 不能把可玩游戏滤掉
+    }
 }

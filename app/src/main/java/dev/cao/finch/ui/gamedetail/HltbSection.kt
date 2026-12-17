@@ -33,9 +33,35 @@ import dev.cao.finch.ui.design.FinchProgressBar
 import dev.cao.finch.ui.design.FinchSpace
 import dev.cao.finch.ui.design.FinchTextField
 import java.time.Duration
+import java.util.Locale
+import kotlin.math.roundToLong
 
 /** HLTB 点开自动获取的状态机：只在无三围时触发一次 */
-internal enum class HltbAuto { IDLE, LOADING, DONE, FAILED }
+internal enum class HltbAuto { IDLE, LOADING, DONE, FAILED, OFF }
+
+/** 分钟 → 小时输入框文本（如 405 分钟 → "6.75"）；0 显示空串 */
+internal fun formatHltbHours(minutes: Long): String {
+    if (minutes <= 0L) return ""
+    return String.format(Locale.US, "%.3f", minutes / 60.0).trimEnd('0').trimEnd('.')
+}
+
+/** 小时输入过滤：只留数字与一个小数点，最多 4 位整数、2 位小数 */
+internal fun filterHltbHoursInput(raw: String): String {
+    val cleaned = raw.filter { it.isDigit() || it == '.' }
+    if (cleaned.isEmpty()) return ""
+    val dot = cleaned.indexOf('.')
+    if (dot < 0) return cleaned.take(4)
+    val whole = cleaned.substring(0, dot).take(4)
+    val fraction = cleaned.substring(dot + 1).filter { it.isDigit() }.take(2)
+    return "$whole.$fraction"
+}
+
+/** 小数小时 → 分钟（四舍五入）；空串/非法/不大于 0 返回 null */
+internal fun parseHltbHoursToMinutes(text: String): Long? {
+    val hours = text.trim().trimEnd('.').takeIf { it.isNotEmpty() }?.toDoubleOrNull() ?: return null
+    if (!hours.isFinite() || hours <= 0.0) return null
+    return (hours * 60.0).roundToLong().takeIf { it > 0L }
+}
 
 /** HLTB 手动贴链接 + 获取按钮 + 结果文案（HltbProgressCard / HltbEmptyRow 两处编辑块共用） */
 @Composable
@@ -85,10 +111,12 @@ internal fun HltbProgressCard(
     onEdit: (Long?) -> Unit,
 ) {
     var editing by remember { mutableStateOf(false) }
-    var field by remember(hltbMin) { mutableStateOf((hltbMin / 60).toString()) }
+    var field by remember(hltbMin) { mutableStateOf(formatHltbHours(hltbMin)) }
     var hltbInput by remember { mutableStateOf("") }
     var fetching by remember { mutableStateOf(false) }
     var fetchMsg by remember { mutableStateOf<String?>(null) }
+    val hltbOnlineEnabled = viewModel.settings.hltbOnlineEnabled
+    val fieldValid = field.isBlank() || parseHltbHoursToMinutes(field) != null
     val frac = dev.cao.finch.data.progressFraction(playedMin, hltbMin)
     // 通关状态只认手动勾选：已玩到达主线参考 ≠ 真的通关（云同步累计一到参考就标「已通关」是错的）
     val reached = playedMin >= hltbMin
@@ -186,15 +214,16 @@ internal fun HltbProgressCard(
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(FinchSpace.sm)) {
                 FinchTextField(
                     value = field,
-                    onValueChange = { field = it.filter { c -> c.isDigit() }.take(4) },
-                    label = "主线小时数",
+                    onValueChange = { field = filterHltbHoursInput(it) },
+                    label = "主线小时数（可填小数，如 40.5）",
                     modifier = Modifier.weight(1f),
                 )
                 FinchButton(
                     text = "保存",
                     variant = FinchButtonVariant.Primary,
+                    enabled = fieldValid,
                     onClick = {
-                        onEdit(field.toLongOrNull()?.times(60))
+                        onEdit(parseHltbHoursToMinutes(field))
                         editing = false
                     },
                 )
@@ -208,19 +237,36 @@ internal fun HltbProgressCard(
                 )
             }
             Spacer(Modifier.height(FinchSpace.md))
+            if (!hltbOnlineEnabled) {
+                Text(
+                    "自动联网获取已在设置里关闭；可手动填写小时数，或粘贴 HLTB 链接手动获取",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(FinchSpace.sm))
+            }
             HltbFetchSection(
                 hltbInput = hltbInput,
                 onInputChange = { hltbInput = it; fetchMsg = null },
-                label = "HLTB 链接或 id（可选，自动搜不到时贴）",
+                label = if (hltbOnlineEnabled) {
+                    "HLTB 链接或 id（可选，自动搜不到时贴）"
+                } else {
+                    "HLTB 链接或 id（粘贴后手动获取）"
+                },
                 fetching = fetching,
                 fetchMsg = fetchMsg,
                 onFetch = {
-                    fetching = true
-                    fetchMsg = null
-                    viewModel.fetchHltbTimes(gameId, hltbInput.ifBlank { null }) { r ->
-                        fetching = false
-                        fetchMsg = if (r.isSuccess) "已更新"
-                        else (r.exceptionOrNull()?.message ?: "没抓到")
+                    if (!hltbOnlineEnabled && hltbInput.isBlank()) {
+                        // 关闭自动获取后不允许空手发起网络请求；贴了链接才走手动指定查询
+                        fetchMsg = "请先粘贴 HLTB 链接，或直接手动填写小时数"
+                    } else {
+                        fetching = true
+                        fetchMsg = null
+                        viewModel.fetchHltbTimes(gameId, hltbInput.ifBlank { null }) { r ->
+                            fetching = false
+                            fetchMsg = if (r.isSuccess) "已更新"
+                            else (r.exceptionOrNull()?.message ?: "没抓到")
+                        }
                     }
                 },
             )
@@ -243,6 +289,7 @@ internal fun HltbEmptyRow(
     var hltbInput by remember { mutableStateOf("") }
     var fetching by remember { mutableStateOf(false) }
     var fetchMsg by remember { mutableStateOf<String?>(null) }
+    val fieldValid = field.isBlank() || parseHltbHoursToMinutes(field) != null
 
     FinchCard(
         title = "通关进度",
@@ -250,6 +297,7 @@ internal fun HltbEmptyRow(
         titleExtra = when (autoState) {
             HltbAuto.LOADING -> "正在从 HLTB 获取…"
             HltbAuto.FAILED -> "自动获取失败"
+            HltbAuto.OFF -> "联网获取已关闭"
             else -> "未设参考时长"
         },
         action = {
@@ -266,7 +314,13 @@ internal fun HltbEmptyRow(
             )
         },
     ) {
-        if (autoState == HltbAuto.FAILED && fetchMsg == null) {
+        if (autoState == HltbAuto.OFF) {
+            Text(
+                "已关闭联网获取，可手动填写小时数，或粘贴 HLTB 链接手动获取",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        } else if (autoState == HltbAuto.FAILED && fetchMsg == null) {
             Text(
                 failReason ?: "自动获取失败（点设置手动贴 HLTB 链接，或手动填小时数）",
                 style = MaterialTheme.typography.labelSmall,
@@ -284,15 +338,16 @@ internal fun HltbEmptyRow(
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(FinchSpace.sm)) {
                 FinchTextField(
                     value = field,
-                    onValueChange = { field = it.filter { c -> c.isDigit() }.take(4) },
-                    label = "主线小时数（如 40）",
+                    onValueChange = { field = filterHltbHoursInput(it) },
+                    label = "主线小时数（如 40 或 40.5）",
                     modifier = Modifier.weight(1f),
                 )
                 FinchButton(
                     text = "保存",
                     variant = FinchButtonVariant.Primary,
+                    enabled = fieldValid,
                     onClick = {
-                        onSave(field.toLongOrNull()?.times(60))
+                        onSave(parseHltbHoursToMinutes(field))
                         editing = false
                     },
                 )
@@ -301,19 +356,27 @@ internal fun HltbEmptyRow(
             HltbFetchSection(
                 hltbInput = hltbInput,
                 onInputChange = { hltbInput = it; fetchMsg = null },
-                label = "或贴 HLTB 链接自动填三围",
+                label = if (autoState == HltbAuto.OFF) {
+                    "或粘贴 HLTB 链接手动获取"
+                } else {
+                    "或贴 HLTB 链接自动填三围"
+                },
                 fetching = fetching,
                 fetchMsg = fetchMsg,
                 onFetch = {
-                    fetching = true
-                    fetchMsg = null
-                    viewModel.fetchHltbTimes(gameId, hltbInput.ifBlank { null }) { r ->
-                        fetching = false
-                        if (r.isSuccess) {
-                            fetchMsg = "已更新"
-                            editing = false
-                        } else {
-                            fetchMsg = r.exceptionOrNull()?.message ?: "没抓到"
+                    if (autoState == HltbAuto.OFF && hltbInput.isBlank()) {
+                        fetchMsg = "请先粘贴 HLTB 链接，或手动填写小时数"
+                    } else {
+                        fetching = true
+                        fetchMsg = null
+                        viewModel.fetchHltbTimes(gameId, hltbInput.ifBlank { null }) { r ->
+                            fetching = false
+                            if (r.isSuccess) {
+                                fetchMsg = "已更新"
+                                editing = false
+                            } else {
+                                fetchMsg = r.exceptionOrNull()?.message ?: "没抓到"
+                            }
                         }
                     }
                 },

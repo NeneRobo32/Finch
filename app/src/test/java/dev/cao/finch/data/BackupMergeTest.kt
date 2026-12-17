@@ -254,4 +254,50 @@ class BackupMergeTest {
         assertTrue(RestoreMode.KEEP_EDIT.label.contains("保留"))
         assertTrue(RestoreMode.OVERWRITE_MATCHED.label.contains("覆盖"))
     }
+
+    @Test
+    fun `多平台游戏同时生成各平台名字键`() {
+        val multi = game(platform = Platform.PC, steamAppId = null).copy(platformsCsv = "PC,SWITCH")
+        val keys = gameKeys(multi)
+        assertTrue("name:elden ring|PC" in keys)
+        assertTrue("name:elden ring|SWITCH" in keys)
+    }
+
+    @Test
+    fun `手动会话同起点但终点或备注不同不算重复`() {
+        val a = sessionKey(1, SessionSource.MANUAL, 1000, 5000, "a")
+        val b = sessionKey(1, SessionSource.MANUAL, 1000, 6000, "a")
+        val c = sessionKey(1, SessionSource.MANUAL, 1000, 5000, "b")
+        assertEquals(a, sessionKey(1, SessionSource.MANUAL, 1000, 5000, "a"))
+        assertTrue(a != b && a != c)
+    }
+
+    @Test
+    fun `合并保留编辑_平台取并集且不会降级`() {
+        val local = game(platform = Platform.PC, steamAppId = null).copy(platformsCsv = "PC")
+        val incoming = game(id = 2, platform = Platform.SWITCH, steamAppId = null).copy(platformsCsv = "PC,SWITCH")
+        val merged = mergeGame(local, incoming, RestoreMode.KEEP_EDIT)
+        assertTrue(merged.platformSet().containsAll(listOf(Platform.PC, Platform.SWITCH)))
+        val overwrite = mergeGame(local, incoming, RestoreMode.OVERWRITE_MATCHED)
+        assertTrue(overwrite.platformSet().containsAll(listOf(Platform.PC, Platform.SWITCH)))
+    }
+
+    @Test
+    fun `保留编辑_各来源按自己的同步时间取新`() {
+        val local = game(
+            steamSyncedAt = LocalDateTime.of(2024, 6, 1, 0, 0),
+            trophyProgress = 10,
+            trophyUpdatedAt = LocalDateTime.of(2024, 1, 1, 0, 0),
+        )
+        val incoming = game(
+            id = 99,
+            steamSyncedAt = LocalDateTime.of(2024, 3, 1, 0, 0),
+            trophyProgress = 80,
+            trophyUpdatedAt = LocalDateTime.of(2024, 5, 1, 0, 0),
+        )
+        val merged = mergeGame(local, incoming, RestoreMode.KEEP_EDIT)
+        assertEquals(LocalDateTime.of(2024, 6, 1, 0, 0), merged.steamSyncedAt)
+        assertEquals(80, merged.trophyProgress)
+        assertEquals(LocalDateTime.of(2024, 5, 1, 0, 0), merged.trophyUpdatedAt)
+    }
 }

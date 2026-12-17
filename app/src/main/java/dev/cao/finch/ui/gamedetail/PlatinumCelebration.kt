@@ -23,6 +23,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -68,30 +69,34 @@ internal fun PlatinumCelebrationOverlay(
     onDone: () -> Unit,
 ) {
     val appear = remember { Animatable(0f) }
-    var exiting by remember { mutableStateOf(false) }
+    val fade = remember { Animatable(1f) }
     // 点按和自然结束都会走到 onDone，用这个标记保证只回调一次
     var finished by remember { mutableStateOf(false) }
+    val onDoneState = rememberUpdatedState(onDone)
 
     LaunchedEffect(Unit) {
         appear.animateTo(1f, tween(520, easing = FastOutSlowInEasing))
     }
     LaunchedEffect(Unit) {
         kotlinx.coroutines.delay(HOLD_MS.toLong())
-        exiting = true
-        kotlinx.coroutines.delay((TROPHY_MS - HOLD_MS).toLong())
+        // 真正的淡出：背景罩和奖杯/文字一起平滑退场，动画结束才移除整层
+        fade.animateTo(
+            0f,
+            tween((TROPHY_MS - HOLD_MS).coerceAtLeast(0), easing = FastOutSlowInEasing),
+        )
         if (!finished) {
             finished = true
-            onDone()
+            onDoneState.value()
         }
     }
 
-    val fade = if (exiting) 0f else 1f
+    val veil = appear.value * fade.value
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.72f * appear.value))
+            .background(Color.Black.copy(alpha = 0.72f * veil))
             .pointerInput(Unit) {
-                detectTapGestures { if (!finished) { finished = true; onDone() } }
+                detectTapGestures { if (!finished) { finished = true; onDoneState.value() } }
             }
             .padding(horizontal = 32.dp),
         contentAlignment = Alignment.Center,
@@ -101,7 +106,7 @@ internal fun PlatinumCelebrationOverlay(
             verticalArrangement = Arrangement.Center,
             modifier = Modifier
                 .graphicsLayer {
-                    alpha = appear.value * fade
+                    alpha = veil
                     val s = 0.82f + 0.18f * appear.value
                     scaleX = s
                     scaleY = s

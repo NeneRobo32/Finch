@@ -9,6 +9,7 @@ import dev.cao.finch.data.GameRepository
 import dev.cao.finch.data.GameSearchClient
 import dev.cao.finch.data.Platform
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -32,10 +33,25 @@ class AddGameViewModel(app: Application) : AndroidViewModel(app) {
     /** 选择条目时勾选的平台（默认用条目自带平台） */
     private val _selectedPlatforms = MutableStateFlow<Set<Platform>>(emptySet())
     val selectedPlatforms: StateFlow<Set<Platform>> = _selectedPlatforms
+    private var searchJob: Job? = null
+    @Volatile private var activeQuery: String = ""
 
     fun reset() {
+        searchJob?.cancel()
+        searchJob = null
+        activeQuery = ""
         _state.value = SearchState.Idle
         _selectedPlatforms.value = emptySet()
+    }
+
+    /** 输入框变化：旧查询结果（还在路上的）立即作废，避免挂到新关键词下。 */
+    fun onQueryChanged(query: String) {
+        activeQuery = query.trim()
+        if (_state.value !is SearchState.Idle) {
+            searchJob?.cancel()
+            searchJob = null
+            _state.value = SearchState.Idle
+        }
     }
 
     fun select(item: GameSearchClient.Item) {
@@ -51,25 +67,30 @@ class AddGameViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 在线搜索：先回本地结果立即显示，再搜双源 */
     fun search(query: String) {
-        if (query.isBlank()) return
-        viewModelScope.launch {
+        val clean = query.trim()
+        if (clean.isBlank()) return
+        searchJob?.cancel()
+        activeQuery = clean
+        searchJob = viewModelScope.launch {
             _state.value = SearchState.Searching
             // 本地先出（毫秒级）
             val local = withContext(Dispatchers.IO) {
-                runCatching { GameSearchClient.searchLocal(query, gameDao) }.getOrDefault(emptyList())
+                runCatching { GameSearchClient.searchLocal(clean, gameDao) }.getOrDefault(emptyList())
             }
+            if (activeQuery != clean) return@launch
             _state.value = SearchState.Done(local)
             // 在线补充
             val online = withContext(Dispatchers.IO) {
                 runCatching {
-                    GameSearchClient.searchOnline(query)
+                    GameSearchClient.searchOnline(clean)
                 }.getOrDefault(GameSearchClient.OnlineResult(emptyList(), listOf("搜索异常")))
             }
+            if (activeQuery != clean) return@launch
             val merged = GameSearchClient.dedupe(local + online.items)
             _state.value = if (merged.isEmpty()) {
                 SearchState.Failed(
                     (if (online.notes.isNotEmpty()) "源状态：${online.notes.joinToString("  ")}；" else "") +
-                        "没搜到「$query」——网络不通时可点「手动加」"
+                        "没搜到「$clean」——网络不通时可点「手动加」"
                 )
             } else {
                 SearchState.Done(merged, online.notes)

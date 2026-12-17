@@ -57,8 +57,16 @@ object BangumiClient {
 
     private fun mapCommon(o: JSONObject): Result? {
         val images = o.optJSONObject("images")
-        val cover = images?.optString("common")?.takeIf { it.isNotBlank() }
-            ?: images?.optString("large")?.takeIf { it.isNotBlank() }
+        fun str(key: String): String? {
+            if (!o.has(key) || o.isNull(key)) return null
+            return o.optString(key).trim().takeIf { it.isNotEmpty() && it != "null" }
+        }
+        fun img(key: String): String? {
+            val im = images ?: return null
+            if (!im.has(key) || im.isNull(key)) return null
+            return im.optString(key).trim().takeIf { it.isNotEmpty() && it != "null" }
+        }
+        val cover = img("common") ?: img("large")
         val platArray = o.optJSONArray("platform")
         val plats = mutableListOf<String>()
         if (platArray != null) {
@@ -72,8 +80,8 @@ object BangumiClient {
             }
         }
         return Result(
-            name = o.optString("name"),
-            nameCn = o.optString("name_cn").takeIf { it.isNotBlank() },
+            name = str("name") ?: return null,
+            nameCn = str("name_cn"),
             coverUrl = cover,
             platforms = plats.filter { it.isNotBlank() },
         )

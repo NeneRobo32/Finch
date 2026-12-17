@@ -30,6 +30,7 @@ import dev.cao.finch.MainActivity
 import dev.cao.finch.data.PlaySession
 import java.time.LocalDateTime
 import java.time.ZoneId
+import java.time.Instant
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -49,9 +50,11 @@ class FinchWidget : GlanceAppWidget() {
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val db = (context.applicationContext as FinchApp).database
         val zone = ZoneId.systemDefault()
+        val nowMs = System.currentTimeMillis()
+        val now = LocalDateTime.ofInstant(Instant.ofEpochMilli(nowMs), zone)
         // 「今日」窗口按日历日边界求（固定 24h 在 DST/时区切换日会偏）
-        val todayStart = LocalDateTime.now().toLocalDate().atStartOfDay(zone).toInstant().toEpochMilli()
-        val todayEnd = LocalDateTime.now().toLocalDate().plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+        val todayStart = now.toLocalDate().atStartOfDay(zone).toInstant().toEpochMilli()
+        val todayEnd = now.toLocalDate().plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
 
         val running: PlaySession? = db.sessionDao().running()
         val runningName: String? = running?.let { db.gameDao().byId(it.gameId)?.name }
@@ -59,17 +62,21 @@ class FinchWidget : GlanceAppWidget() {
         val paused = running?.isPaused() == true
         // 进行中这段按 effective 口径（扣暂停）；已完成会话聚合已在 DAO 层扣过暂停
         val runningElapsedMin = running?.effectiveMillis()?.div(60_000) ?: 0L
-        // 今日总时长：已完成会话聚合是 DAO 层的（已扣暂停）；进行中这段用 effective 口径
-        val todayMinutes = (db.sessionDao().totalBetween(todayStart, todayEnd) ?: 0L) / 60_000
+        // 今日总时长：已完成会话按区间重叠算；进行中这段按有效时长比例落进窗口，不再等到停止才出现。
+        val todayMs = db.sessionDao().totalBetweenOverlap(todayStart, todayEnd) +
+            (running?.let { runningOverlapMillis(it, nowMs, todayStart, todayEnd, zone) } ?: 0L)
+        val todayMinutes = todayMs / 60_000
         // 周累计（周一口径，与总结页一致）与本月 Top1（v0.17 小组件扩展）
-        val today = LocalDateTime.now().toLocalDate()
+        val today = now.toLocalDate()
         val monday = today.with(java.time.DayOfWeek.MONDAY)
         val weekStart = monday.atStartOfDay(zone).toInstant().toEpochMilli()
         val weekEnd = monday.plusWeeks(1).atStartOfDay(zone).toInstant().toEpochMilli()
-        val weekMinutes = (db.sessionDao().totalBetween(weekStart, weekEnd) ?: 0L) / 60_000
+        val weekMs = db.sessionDao().totalBetweenOverlap(weekStart, weekEnd) +
+            (running?.let { runningOverlapMillis(it, nowMs, weekStart, weekEnd, zone) } ?: 0L)
+        val weekMinutes = weekMs / 60_000
         val monthStart = today.withDayOfMonth(1).atStartOfDay(zone).toInstant().toEpochMilli()
         val monthEnd = today.withDayOfMonth(1).plusMonths(1).atStartOfDay(zone).toInstant().toEpochMilli()
-        val monthTop = db.sessionDao().topGameNameBetween(monthStart, monthEnd)
+        val monthTop = db.sessionDao().topGameNameBetween(monthStart, monthEnd, nowMs)
 
         // 点击直达：组件名不写死（applicationId 加 suffix 也能开）；正在玩/已暂停时直接打开该游戏详情
         val launchIntent = Intent().setClass(context, MainActivity::class.java).apply {
@@ -147,6 +154,25 @@ class FinchWidget : GlanceAppWidget() {
         private val NARROW_SIZE = DpSize(180.dp, 90.dp)
         private val WIDE_SIZE = DpSize(300.dp, 90.dp)
     }
+}
+
+/** 进行中会话在当前窗口内的有效时长（暂停段按比例摊，跨午夜/跨周不会整条归错边）。 */
+internal fun runningOverlapMillis(
+    session: PlaySession,
+    nowMs: Long,
+    fromMillis: Long,
+    toMillis: Long,
+    zone: ZoneId,
+): Long {
+    if (session.endTime != null) return 0L
+    val startMs = session.startTime.atZone(zone).toInstant().toEpochMilli()
+    if (nowMs <= startMs) return 0L
+    val overlapStart = maxOf(startMs, fromMillis)
+    val overlapEnd = minOf(nowMs, toMillis)
+    if (overlapEnd <= overlapStart) return 0L
+    val nowLocal = Instant.ofEpochMilli(nowMs).atZone(zone).toLocalDateTime()
+    val effective = session.effectiveMillis(nowLocal)
+    return (effective.toDouble() * (overlapEnd - overlapStart).toDouble() / (nowMs - startMs).toDouble()).toLong()
 }
 
 class FinchWidgetReceiver : GlanceAppWidgetReceiver() {

@@ -6,6 +6,7 @@ import androidx.room.Query
 import androidx.room.Transaction
 import androidx.room.Update
 import kotlinx.coroutines.flow.Flow
+import java.time.LocalDateTime
 
 @Dao
 interface GameDao {
@@ -14,6 +15,21 @@ interface GameDao {
 
     @Update
     suspend fun update(game: Game)
+
+    /** 只更新 PSN 奖杯字段，避免同步网络返回后用旧整行覆盖用户期间改的评分/感想/收藏。 */
+    @Query(
+        "UPDATE games SET trophyPlatinum = :platinum, trophyGold = :gold, trophySilver = :silver, " +
+            "trophyBronze = :bronze, trophyProgress = :progress, trophyUpdatedAt = :updatedAt WHERE id = :id"
+    )
+    suspend fun updateTrophies(
+        id: Long,
+        platinum: Int,
+        gold: Int,
+        silver: Int,
+        bronze: Int,
+        progress: Int,
+        updatedAt: LocalDateTime,
+    )
 
     @Query("DELETE FROM games WHERE id = :id")
     suspend fun deleteById(id: Long)
@@ -145,6 +161,16 @@ interface SessionDao {
     )
     suspend fun totalBetween(fromMillis: Long, toMillis: Long): Long?
 
+    /** 区间重叠统计（已完成会话），供小组件“今日/本周”使用；跨日/跨周不会整条归错边。 */
+    @Query(
+        """
+        SELECT COALESCE(SUM(MAX(0, MIN(endTime, :toMillis) - MAX(startTime, :fromMillis) - COALESCE(pauseAccumMs, 0))), 0)
+        FROM play_sessions
+        WHERE endTime IS NOT NULL AND endTime > :fromMillis AND startTime < :toMillis
+        """
+    )
+    suspend fun totalBetweenOverlap(fromMillis: Long, toMillis: Long): Long
+
     /** 同游戏同来源同起点的占位会话（同步去重/幂等更新用；同一条占位只会有一行） */
     @Query(
         "SELECT * FROM play_sessions WHERE gameId = :gameId AND source = :source AND startTime = :startMillis LIMIT 1"
@@ -179,17 +205,27 @@ interface SessionDao {
         "GROUP BY g.id ORDER BY totalMs DESC")
     fun observeTopGamesWithCover(fromMillis: Long, toMillis: Long): Flow<List<TopGameRow>>
 
-    /** 区间内时长最高的游戏名（小组件月 Top1 用，一次性 suspend 查询）；无记录返回 null */
+    /** 区间内时长最高的游戏名（小组件月 Top1 用）；进行中会话按 nowMillis 实时算入场，跨窗口按重叠时长。 */
     @Query(
         """
-        SELECT g.name FROM play_sessions s JOIN games g ON g.id = s.gameId
-        WHERE s.endTime IS NOT NULL AND s.startTime >= :fromMillis AND s.startTime < :toMillis
-        GROUP BY g.id
-        ORDER BY SUM(MAX(0, s.endTime - s.startTime - COALESCE(s.pauseAccumMs, 0))) DESC
+        SELECT name FROM (
+            SELECT g.name AS name, SUM(
+                CASE WHEN s.endTime IS NULL THEN
+                    MAX(0, :nowMillis - s.startTime - COALESCE(s.pauseAccumMs, 0)
+                        - CASE WHEN s.pauseStartedAt IS NULL THEN 0 ELSE MAX(0, :nowMillis - s.pauseStartedAt) END)
+                ELSE MAX(0, MIN(s.endTime, :toMillis) - MAX(s.startTime, :fromMillis) - COALESCE(s.pauseAccumMs, 0))
+                END
+            ) AS totalMs
+            FROM play_sessions s JOIN games g ON g.id = s.gameId
+            WHERE s.startTime < :toMillis AND (s.endTime IS NULL OR s.endTime > :fromMillis)
+            GROUP BY g.id
+        )
+        WHERE totalMs > 0
+        ORDER BY totalMs DESC
         LIMIT 1
         """
     )
-    suspend fun topGameNameBetween(fromMillis: Long, toMillis: Long): String?
+    suspend fun topGameNameBetween(fromMillis: Long, toMillis: Long, nowMillis: Long): String?
 
     /** Steam 同步的终身累计总分钟（只对账展示，不生成会话） */
     @Query("SELECT SUM(steamPlaytimeMin) FROM games WHERE steamPlaytimeMin IS NOT NULL")

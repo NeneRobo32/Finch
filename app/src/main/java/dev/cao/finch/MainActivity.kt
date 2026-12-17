@@ -1,6 +1,7 @@
 package dev.cao.finch
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
@@ -14,6 +15,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.lifecycleScope
 import androidx.core.content.ContextCompat
 import dev.cao.finch.data.SettingsStore
 import dev.cao.finch.ui.FinchAppScaffold
@@ -30,10 +32,16 @@ import dev.cao.finch.ui.theme.rememberBackgroundState
 import dev.cao.finch.ui.theme.rememberFinchThemeState
 import dev.cao.finch.ui.theme.rememberGlassState
 import dev.cao.finch.ui.theme.rememberThemeState
+import dev.cao.finch.timer.TimerRecovery
+import kotlinx.coroutines.launch
+
+/** 小组件直达游戏详情的一次性事件：token 递增，同一游戏连点也能再次触发。 */
+internal data class WidgetTarget(val gameId: Long, val token: Long)
 
 class MainActivity : ComponentActivity() {
     // widget 直达：待打开的游戏详情 id（onNewIntent 更新后触发重组）
-    private val widgetGameId = mutableStateOf<Long?>(null)
+    private val widgetTarget = mutableStateOf<WidgetTarget?>(null)
+    private var widgetToken = 0L
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -52,20 +60,27 @@ class MainActivity : ComponentActivity() {
         // 否则首屏会先按默认「优雅」播一遍再被设置值改掉，看着像抽了一下。
         FinchMotion.current = FinchAnimationSpeed.fromPersist(store.animationSpeed)
         dev.cao.finch.widget.FinchWidgetSync.update(this)
+        lifecycleScope.launch {
+            TimerRecovery.reconcile(applicationContext, (application as FinchApp).database, store)
+        }
         // widget 点击直达游戏详情：读取并消费 extra（消费后进程重建/重组不会反复跳转）；
         // Activity 已存在时走 onNewIntent 分发（addOnNewIntentListener，不覆写 onNewIntent）
-        widgetGameId.value = consumeGameId(intent)
-        addOnNewIntentListener { intent -> widgetGameId.value = consumeGameId(intent) }
+        widgetTarget.value = consumeWidgetTarget(intent)
+        addOnNewIntentListener { intent -> widgetTarget.value = consumeWidgetTarget(intent) }
         setContent {
-            AppRoot(store, widgetGameId.value)
+            AppRoot(
+                store = store,
+                initialTarget = widgetTarget.value,
+                onInitialTargetConsumed = { widgetTarget.value = null },
+            )
         }
     }
 
-    /** 读取并消费 widget 直达 extra；没有 extra 返回 null */
-    private fun consumeGameId(intent: Intent?): Long? {
+    /** 读取并消费 widget 直达 extra；没有 extra 返回 null。每次事件带新 token。 */
+    private fun consumeWidgetTarget(intent: Intent?): WidgetTarget? {
         val id = intent?.getLongExtra(EXTRA_GAME_ID, -1L) ?: -1L
         intent?.removeExtra(EXTRA_GAME_ID)
-        return id.takeIf { it >= 0 }
+        return id.takeIf { it >= 0 }?.let { WidgetTarget(it, ++widgetToken) }
     }
 
     companion object {
@@ -75,7 +90,12 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun AppRoot(store: SettingsStore, initialGameId: Long? = null) {
+@SuppressLint("InlinedApi")
+private fun AppRoot(
+    store: SettingsStore,
+    initialTarget: WidgetTarget? = null,
+    onInitialTargetConsumed: () -> Unit = {},
+) {
     // 通知运行时权限（Android 13+）：启动时请求一次。不授权则计时常驻通知与发售提醒
     // 在通知栏全部不显示（前台服务通知仅任务管理器可见）。
     val context = LocalContext.current
@@ -119,11 +139,14 @@ private fun AppRoot(store: SettingsStore, initialGameId: Long? = null) {
         saveStyle = { store.backgroundStyle = it },
         saveImage = { store.backgroundImagePath = it },
     )
-    val darkTheme = when (themeState.mode) {
+    val chosenDark = when (themeState.mode) {
         ThemeMode.SYSTEM -> androidx.compose.foundation.isSystemInDarkTheme()
         ThemeMode.LIGHT -> false
         ThemeMode.DARK -> true
     }
+    // 粒子星空/深空背景永远是近黑色：浅色文字方案若继续保持深色字，页头和状态栏会读不清。
+    // 选这个背景时强制用深色配色，状态栏图标也随之切白。
+    val darkTheme = chosenDark || backgroundState.style == BackgroundStyle.PS5
     FinchTheme(
         darkTheme = darkTheme,
         finchTheme = finchThemeState.theme,
@@ -147,7 +170,9 @@ private fun AppRoot(store: SettingsStore, initialGameId: Long? = null) {
             glassState = glassState,
             animationSpeedState = animationSpeedState,
             backgroundState = backgroundState,
-            initialGameId = initialGameId,
+            initialGameId = initialTarget?.gameId,
+            initialGameToken = initialTarget?.token ?: -1L,
+            onInitialGameConsumed = onInitialTargetConsumed,
         )
     }
 }

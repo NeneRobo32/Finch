@@ -148,7 +148,8 @@ object PsnClient {
     suspend fun fetchTitleStats(accessToken: String, accountId: String = "me"): List<PsnTitle> {
         val out = ArrayList<PsnTitle>(64)
         var offset = 0
-        while (true) {
+        var pages = 0
+        while (pages++ < 100) { // 防御：最多 100 页，防服务端游标异常导致无限翻页
             val req = Request.Builder()
                 .url("$GAMELIST_BASE/users/$accountId/titles?limit=200&offset=$offset")
                 .header("Authorization", "Bearer $accessToken")
@@ -189,13 +190,13 @@ object PsnClient {
         for (i in 0 until arr.length()) {
             val t = arr.getJSONObject(i)
             out += PsnTitle(
-                titleId = t.optString("titleId").takeIf { it.isNotBlank() },
-                name = t.optString("name").ifBlank { "PS ${t.optString("titleId")}" },
-                imageUrl = t.optString("imageUrl").takeIf { it.isNotBlank() },
-                category = t.optString("category").takeIf { it.isNotBlank() },
+                titleId = t.nullableString("titleId"),
+                name = t.nullableString("name") ?: "PS ${t.nullableString("titleId").orEmpty()}",
+                imageUrl = t.nullableString("imageUrl"),
+                category = t.nullableString("category"),
                 playCount = t.optInt("playCount", 0),
-                lastPlayedEpochMillis = parseIsoToMillis(t.optString("lastPlayedDateTime").takeIf { it.isNotBlank() }),
-                totalMinutes = parsePlayDurationToMinutes(t.optString("playDuration").takeIf { it.isNotBlank() }),
+                lastPlayedEpochMillis = parseIsoToMillis(t.nullableString("lastPlayedDateTime")),
+                totalMinutes = parsePlayDurationToMinutes(t.nullableString("playDuration")),
             )
         }
         return TitlePage(out, json.optInt("nextOffset", 0))
@@ -399,5 +400,11 @@ object PsnClient {
                 null
             }
         }
+    }
+
+    /** org.json 的 optString 会把显式 null 变成字面量 "null"；统一还原成 Kotlin null。 */
+    private fun JSONObject.nullableString(key: String): String? {
+        if (!has(key) || isNull(key)) return null
+        return optString(key).trim().takeIf { it.isNotEmpty() && it != "null" }
     }
 }

@@ -19,6 +19,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -36,9 +37,16 @@ import dev.cao.finch.ui.design.FinchButtonVariant
 import dev.cao.finch.ui.design.FinchDialog
 import dev.cao.finch.ui.design.FinchSpace
 import dev.cao.finch.ui.theme.FinchShapes
+import dev.cao.finch.ui.theme.finchBundle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+private sealed interface PosterRenderState {
+    data object Loading : PosterRenderState
+    data class Ready(val bitmap: Bitmap) : PosterRenderState
+    data class Failed(val message: String) : PosterRenderState
+}
 
 /**
  * 战报海报预览弹窗（v0.22）。
@@ -57,14 +65,27 @@ fun PosterPreviewDialog(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    // 渲染放在 IO 线程：1080×1920 的软件位图 + 文字排版，主线程做会掉帧
-    val bitmap by produceState<Bitmap?>(initialValue = null, data) {
+    var renderAttempt by remember { mutableIntStateOf(0) }
+    // 渲染放在 IO 线程：1080×1920 的软件位图 + 文字排版，主线程做会掉帧。
+    // covers 必须进 key：封面是异步加载的，晚到后要重画，否则首次打开永远只有色块占位。
+    val renderState by produceState<PosterRenderState>(
+        initialValue = PosterRenderState.Loading,
+        data,
+        covers,
+        renderAttempt,
+    ) {
+        value = PosterRenderState.Loading
         value = withContext(Dispatchers.Default) {
-            runCatching { ReportPoster.render(data, covers) }.getOrNull()
+            runCatching { ReportPoster.render(data, covers) }.fold(
+                onSuccess = { PosterRenderState.Ready(it) },
+                onFailure = { PosterRenderState.Failed(it.message?.takeIf { msg -> msg.isNotBlank() } ?: "海报生成失败") },
+            )
         }
     }
 
     var savedHint by remember { mutableStateOf<String?>(null) }
+    var hintIsError by remember { mutableStateOf(false) }
+    val bitmap = (renderState as? PosterRenderState.Ready)?.bitmap
 
     FinchDialog(
         title = "战报海报",
@@ -78,9 +99,8 @@ fun PosterPreviewDialog(
                 .heightIn(max = 460.dp),
             contentAlignment = Alignment.Center,
         ) {
-            val image = bitmap
-            if (image == null) {
-                Column(
+            when (val state = renderState) {
+                PosterRenderState.Loading -> Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(FinchSpace.sm),
                 ) {
@@ -91,9 +111,31 @@ fun PosterPreviewDialog(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-            } else {
-                Image(
-                    bitmap = image.asImageBitmap(),
+
+                is PosterRenderState.Failed -> Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(FinchSpace.sm),
+                ) {
+                    Text(
+                        "海报生成失败",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                    Text(
+                        state.message,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    FinchButton(
+                        text = "重试",
+                        variant = FinchButtonVariant.Glass,
+                        compact = true,
+                        onClick = { renderAttempt++ },
+                    )
+                }
+
+                is PosterRenderState.Ready -> Image(
+                    bitmap = state.bitmap.asImageBitmap(),
                     contentDescription = "战报海报预览",
                     contentScale = ContentScale.Fit,
                     modifier = Modifier
@@ -110,7 +152,7 @@ fun PosterPreviewDialog(
             Text(
                 savedHint!!,
                 style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.primary,
+                color = if (hintIsError) MaterialTheme.colorScheme.error else finchBundle().accentText,
             )
         }
 
@@ -121,8 +163,13 @@ fun PosterPreviewDialog(
                 enabled = bitmap != null,
                 onClick = {
                     val image = bitmap ?: return@FinchButton
-                    PosterShare.sharePoster(context, image, chooserTitle)
-                    onDismiss()
+                    val shared = PosterShare.sharePoster(context, image, chooserTitle)
+                    if (shared) {
+                        onDismiss()
+                    } else {
+                        hintIsError = true
+                        savedHint = "分享失败：无法创建海报文件或没有可用的分享应用"
+                    }
                 },
                 modifier = Modifier.weight(1f),
             )
@@ -134,6 +181,7 @@ fun PosterPreviewDialog(
                     val image = bitmap ?: return@FinchButton
                     scope.launch {
                         val ok = withContext(Dispatchers.IO) { PosterShare.saveToGallery(context, image) }
+                        hintIsError = !ok
                         savedHint = if (ok) "已存到相册 Pictures/Finch" else "保存失败，检查存储空间后重试"
                     }
                 },

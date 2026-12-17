@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Star
@@ -34,6 +35,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import dev.cao.finch.TimeFormatter
 import dev.cao.finch.data.Game
 import dev.cao.finch.data.GameRepository
@@ -53,7 +55,7 @@ import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-internal fun homeSubtitle(gameCount: Int, monthMs: Long): String {
+internal fun homeSubtitle(gameCount: Int, monthMs: Long, today: LocalDate = LocalDate.now()): String {
     val hour = LocalTime.now().hour
     val greeting = when (hour) {
         in 5..10 -> "早上好"
@@ -62,7 +64,7 @@ internal fun homeSubtitle(gameCount: Int, monthMs: Long): String {
         in 18..22 -> "晚上好"
         else -> "夜深了"
     }
-    val date = LocalDate.now().format(DateTimeFormatter.ofPattern("M月d日 EEEE", Locale.CHINA))
+    val date = today.format(DateTimeFormatter.ofPattern("M月d日 EEEE", Locale.CHINA))
     val month = if (monthMs > 0) {
         " · 本月 ${TimeFormatter.hoursMinutes(java.time.Duration.ofMillis(monthMs))}"
     } else {
@@ -75,9 +77,9 @@ internal fun homeSubtitle(gameCount: Int, monthMs: Long): String {
 @Composable
 internal fun MonthHeroCard(top: TopGameRow?, monthTotal: Long) {
     val scheme = MaterialTheme.colorScheme
-    // 审查 A1：原来定死 196dp，用户把系统字号调到 1.3x 时 49sp 的数字和 26sp 标题会被裁掉。
-    // 这里跟着字号放大（1.0x 时仍是 196dp，上限 1.45x 保证封面不变形）。
-    val height = 196.dp * LocalDensity.current.fontScale.coerceIn(1f, 1.45f)
+    // 审查 A1：原来定死 196dp，用户把系统字号调大时大数字和标题会被裁掉。
+    // 这里跟着字号放大（1.0x 时仍是 196dp，上限 2.0x 以覆盖系统特大字号）。
+    val height = 196.dp * LocalDensity.current.fontScale.coerceIn(1f, 2f)
     GlassSurface(
         modifier = Modifier
             .fillMaxWidth()
@@ -145,13 +147,20 @@ internal fun MonthHeroCard(top: TopGameRow?, monthTotal: Long) {
                         style = MaterialTheme.typography.displaySmall,
                         fontWeight = FontWeight.Bold,
                         color = Color.White,
+                        maxLines = 1,
+                        autoSize = TextAutoSize.StepBased(
+                            minFontSize = 20.sp,
+                            maxFontSize = 38.sp,
+                            stepSize = 1.sp,
+                        ),
+                        modifier = Modifier.weight(1f),
                     )
                     Spacer(Modifier.width(FinchSpace.sm))
                     Text(
                         "本月累计 ${TimeFormatter.hoursMinutes(java.time.Duration.ofMillis(monthTotal))}",
                         style = MaterialTheme.typography.labelSmall,
                         color = Color.White.copy(alpha = 0.75f),
-                        modifier = Modifier.padding(bottom = 6.dp),
+                        modifier = Modifier.weight(0.65f).padding(bottom = 6.dp),
                     )
                 }
             }
@@ -267,7 +276,8 @@ internal fun GameRowCard(
                             .align(Alignment.TopStart)
                             .padding(5.dp)
                             .clip(FinchShapes.pill)
-                            .background(if (paused) scheme.tertiary else Color(0xFFE5484D))
+                            // 固定深色半透明底 + 白字：不跟随主题浅色底，任何封面上都至少约 5.7:1
+                            .background(Color.Black.copy(alpha = 0.72f))
                             .padding(horizontal = 6.dp, vertical = 2.dp),
                     ) {
                         Text(
@@ -365,11 +375,17 @@ internal fun GameRowCard(
     if (confirmDelete) {
         FinchConfirmDialog(
             title = "删除游戏？",
-            message = "将同时删除「${game.name}」的所有计时记录，删除后不可恢复。",
+            message = if (running) {
+                "「${game.name}」正在计时中，请先停止计时再删除。"
+            } else {
+                "将同时删除「${game.name}」的所有计时记录，删除后不可恢复。"
+            },
             confirmLabel = "删除",
             onConfirm = {
-                confirmDelete = false
-                onDelete()
+                if (!running) {
+                    confirmDelete = false
+                    onDelete()
+                }
             },
             onDismiss = { confirmDelete = false },
         )

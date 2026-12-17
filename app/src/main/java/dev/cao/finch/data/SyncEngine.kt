@@ -132,6 +132,13 @@ object SyncEngine {
         key: String,
         sid: String,
         base: String,
+    ): SteamResult = SyncGate.run { runSteamLocked(db, key, sid, base) }
+
+    private suspend fun runSteamLocked(
+        db: FinchDatabase,
+        key: String,
+        sid: String,
+        base: String,
     ): SteamResult {
         val games = withContext(Dispatchers.IO) {
             SteamClient.fetchOwnedGames(base, key, sid)
@@ -146,34 +153,43 @@ object SyncEngine {
         val now = LocalDateTime.now()
         val zone = ZoneId.systemDefault()
         // 审查 P1：事务前读一次全表建内存索引，循环内不再逐条 allByName 全表扫
-        val nameIndex = GameNameIndex(gameDao.all())
+        val allGames = gameDao.all()
+        val nameIndex = GameNameIndex(allGames)
+        val steamById = allGames.mapNotNull { g -> g.steamAppId?.let { it to g } }.toMap().toMutableMap()
         db.withTransaction {
             for (g in games) {
-                // 同名多行时只认领 PC 行（PC + Switch/PS 同名常见，旧版 LIMIT 1 命中另一平台就永远跳过）
-                val candidates = nameIndex.candidates(g.name)
-                val existing = candidates.firstOrNull { it.platform == Platform.PC }
-                if (existing == null) {
-                    if (candidates.isNotEmpty()) {
-                        skipped++ // 同名但平台标记不同，不覆盖
-                        continue
-                    }
-                } else {
+                // 先按 appid 认领：Steam 官方改名后不能再靠新名字找旧行，否则会重复建档。
+                val existing = steamById[g.appid]
+                    ?: nameIndex.candidates(g.name).firstOrNull { it.platform == Platform.PC }
+                if (existing != null) {
+                    // 网络请求在事务外：写入前重读，避免用网络前快照覆盖用户刚改的评分/感想。
+                    val fresh = gameDao.byId(existing.id) ?: existing
                     // Steam 改名兜底（v0.15.9）：Steam 侧改名（如去副标题）后按 appid 认领回同一行，
                     // 避免改名即建新游戏导致统计分裂。name 跟随 Steam 官方名，只动 name/cover。
-                    val rename = shouldRenameSteam(existing.steamAppId, existing.name, g.name)
-                    val updated = existing.copy(
-                        name = if (rename) g.name.trim() else existing.name,
+                    val rename = shouldRenameSteam(fresh.steamAppId, fresh.name, g.name)
+                    val updated = fresh.copy(
+                        name = if (rename) g.name.trim() else fresh.name,
                         steamAppId = g.appid,
                         steamPlaytimeMin = g.playtimeMinutes,
                         steamSyncedAt = now,
-                        coverUrl = existing.coverUrl
+                        coverUrl = fresh.coverUrl
                             ?: "https://cdn.cloudflare.steamstatic.com/steam/apps/${g.appid}/header.jpg",
                     )
                     gameDao.update(updated)
+                    steamById[g.appid] = updated
                     nameIndex.replace(updated) // 审查 P1：改名/补 appId 后同步索引
                     matched++
-                }
-                if (existing == null) {
+                    val refKey = "steam:${g.appid}"
+                    sessionAdded += diffWriteSessions(
+                        sessionDao, snapshotDao,
+                        source = "steam", refKey = refKey, refName = g.name,
+                        gameId = existing.id, totalMin = g.playtimeMinutes,
+                        prev = snapshotDao.byKey("steam", refKey),
+                        lastPlayedEpoch = g.lastPlayedEpoch,
+                        sessionSource = SessionSource.STEAM,
+                        now = now, zone = zone,
+                    ).added
+                } else {
                     val cover = "https://cdn.cloudflare.steamstatic.com/steam/apps/${g.appid}/header.jpg"
                     val newGame = Game(
                         name = g.name,
@@ -184,7 +200,9 @@ object SyncEngine {
                         steamSyncedAt = now,
                     )
                     val newId = gameDao.insert(newGame)
-                    nameIndex.add(newGame.copy(id = newId)) // 审查 P1：同批次同名不会重复建档
+                    val stored = newGame.copy(id = newId)
+                    nameIndex.add(stored) // 审查 P1：同批次同名不会重复建档
+                    steamById[g.appid] = stored
                     created++
                     // 新建的游戏：差分基线为空，但官方累计要按对账补成历史会话（v0.18.4：
                     // 旧版这里只建档不写记录，导致「官方有累计、游玩记录空白」）
@@ -196,20 +214,6 @@ object SyncEngine {
                         sessionSource = SessionSource.STEAM,
                         now = now, zone = zone,
                     ).added
-                } else {
-                    // 已有 PC 游戏：与上次快照差分
-                    val refKey = "steam:${g.appid}"
-                    // 与上面 allByName 匹配到的同一行；若已有别的行占着该 appid 则以它为准
-                    val gameId = gameDao.bySteamAppId(g.appid)?.id ?: existing.id
-                    sessionAdded += diffWriteSessions(
-                        sessionDao, snapshotDao,
-                        source = "steam", refKey = refKey, refName = g.name,
-                        gameId = gameId, totalMin = g.playtimeMinutes,
-                        prev = snapshotDao.byKey("steam", refKey),
-                        lastPlayedEpoch = g.lastPlayedEpoch,
-                        sessionSource = SessionSource.STEAM,
-                        now = now, zone = zone,
-                    ).added
                 }
             }
         }
@@ -218,6 +222,12 @@ object SyncEngine {
 
     /** 拉 Switch 日报并按日写会话。 */
     suspend fun runSwitch(
+        db: FinchDatabase,
+        token: String,
+        naId: String,
+    ): SwitchResult = SyncGate.run { runSwitchLocked(db, token, naId) }
+
+    private suspend fun runSwitchLocked(
         db: FinchDatabase,
         token: String,
         naId: String,
@@ -251,17 +261,23 @@ object SyncEngine {
         val seenSession = mutableSetOf<String>()
         val zone = ZoneId.systemDefault()
         // 审查 P1：事务前读一次全表建内存索引
-        val nameIndex = GameNameIndex(gameDao.all())
+        val allGames = gameDao.all()
+        val nameIndex = GameNameIndex(allGames)
+        val switchById = allGames.mapNotNull { g -> g.switchAppId?.takeIf { it.isNotBlank() }?.let { it to g } }.toMap().toMutableMap()
         db.withTransaction {
             for (r in records) {
                 // 找既有游戏（switchAppId 或 同名；同名多行优先 SWITCH 行，其次未绑定 appId 的行）
-                var g = gameDao.bySwitchAppId(r.applicationId)
+                var g = switchById[r.applicationId]
                 if (g == null) {
                     val candidates = nameIndex.candidates(r.title)
-                    g = candidates.firstOrNull { it.platform == Platform.SWITCH }
+                    g = candidates.firstOrNull { it.platform == Platform.SWITCH && it.switchAppId.isNullOrBlank() }
                         ?: candidates.firstOrNull { it.switchAppId.isNullOrBlank() }
                         ?: candidates.firstOrNull()
                 }
+                // 同名但已绑定另一个 Switch applicationId：不是同一款，不能把日报挂错行。
+                if (g != null && !g.switchAppId.isNullOrBlank() && g.switchAppId != r.applicationId) g = null
+                // 网络可能跑了多台主机数秒，写入前重读，保留用户在等待期间做的编辑。
+                g = g?.let { gameDao.byId(it.id) ?: it }
                 // 英文名回填（v0.15.9）：Moon 现已发 en-GB，拿回的是英文 title；
                 // 老库是 zh-CN 同步进来的中文名，bySwitchAppId 命中后必须把 name 刷成英文，
                 // 否则 HLTB（纯英文库）按名搜永远匹配不上。只动 name/cover，不碰会话与统计。
@@ -274,6 +290,7 @@ object SyncEngine {
                     gameDao.update(renamed)
                     g = gameDao.byId(g.id) ?: renamed
                     nameIndex.replace(g) // 审查 P1：改名后同步索引
+                    switchById[r.applicationId] = g
                 }
                 if (g == null) {
                     val newGame = Game(
@@ -286,6 +303,7 @@ object SyncEngine {
                     g = gameDao.byId(createdId)
                     if (g == null) { skipped++; continue } // 极端：回读失败则跳过本款
                     nameIndex.add(g) // 审查 P1
+                    switchById[r.applicationId] = g
                     created++
                 } else if (g.switchAppId.isNullOrBlank()) {
                     // 同名游戏补上 Switch appId 和封面
@@ -293,6 +311,7 @@ object SyncEngine {
                     gameDao.update(bound)
                     g = bound
                     nameIndex.replace(bound) // 审查 P1
+                    switchById[r.applicationId] = bound
                     matched++
                 } else if (g.platform != Platform.SWITCH && !g.name.equals(r.title, ignoreCase = true)) {
                     skipped++
@@ -302,11 +321,10 @@ object SyncEngine {
                 // 已存在则按当日总时长幂等修正终点——多台主机求和/当天续玩后日报会变长，旧版直接跳过会少算）
                 val dayKey = "${r.date}|${g.id}"
                 if (seenSession.add(dayKey)) {
-                    // 占位起点 20:00；若这条日报日期是今天且当前还没到 20:00，把日期挪到昨天（不产生未来时间）
+                    // 占位起点固定为日报日期的 20:00。今天还没到 20:00 时本次先跳过，
+                    // 不能把日期挪到昨天——同一个日期在 20:00 前后会落到两个不同日期，重复计时。
                     val now2 = LocalDateTime.now()
-                    val allocDate = if (r.date == now2.toLocalDate() && now2.toLocalTime().isBefore(LocalTime.of(20, 0)))
-                        r.date.minusDays(1) else r.date
-                    val start = allocDate.atStartOfDay(zone).plusHours(20) // 晚上20:00起，贴近真实游玩时段
+                    val start = r.date.atStartOfDay(zone).plusHours(20) // 晚上20:00起，贴近真实游玩时段
                     val end = start.plusSeconds(r.playingSeconds)
                     if (end.toLocalDateTime().isAfter(now2)) continue // 防御：占位时刻异常在未来则跳过
                     val startMs = start.toInstant().toEpochMilli()
@@ -342,7 +360,13 @@ object SyncEngine {
     suspend fun runPSN(
         db: FinchDatabase,
         refreshToken: String,
-        onTokensRefreshed: (PsnClient.PsnTokens) -> Unit = {},
+        onTokensRefreshed: suspend (PsnClient.PsnTokens) -> Unit = {},
+    ): PsnResult = SyncGate.run { runPSNLocked(db, refreshToken, onTokensRefreshed) }
+
+    private suspend fun runPSNLocked(
+        db: FinchDatabase,
+        refreshToken: String,
+        onTokensRefreshed: suspend (PsnClient.PsnTokens) -> Unit,
     ): PsnResult {
         val tokens = withContext(Dispatchers.IO) {
             PsnClient.refreshAccessToken(refreshToken)
@@ -363,30 +387,30 @@ object SyncEngine {
         // v0.25 真机联调：PSN 官方名普遍带商标符号（`Uncharted™: ...`、`Rise of the Ronin™`），
         // 而库里手输/Steam 导入的多半没有，等值 `allByName` 永远落空 → 每次都新建一条重复的 PS 游戏。
         // 归一化兜底口径已收进 GameNameIndex（审查 P1），这里不再单独挂一份索引；库名本身不改写。
-        val nameIndex = GameNameIndex(gameDao.all())
+        val allGames = gameDao.all()
+        val nameIndex = GameNameIndex(allGames)
+        val psnById = allGames.mapNotNull { g -> g.psnTitleId?.takeIf { it.isNotBlank() }?.let { it to g } }.toMap().toMutableMap()
         db.withTransaction {
             for (t in titles) {
                 if (t.totalMinutes <= 0) { skipped++; continue } // 0 时长（未玩/仅入库）不建条目
-                // 同名多行时只认领 PS 行（PC + PS 同名常见，旧版 LIMIT 1 命中另一平台就永远跳过）
-                val candidates = nameIndex.candidates(t.name)
-                val existing = candidates.firstOrNull { it.platform == Platform.PS }
-                if (existing == null) {
-                    if (candidates.isNotEmpty()) {
-                        skipped++ // 同名但平台标记不同，不覆盖
-                        continue
-                    }
-                } else {
-                    val updated = existing.copy(
-                        psnTitleId = t.titleId ?: existing.psnTitleId,
+                // 先按 titleId 认领：PSN 改名也不该另开一行重复统计。
+                val existing = t.titleId?.let { psnById[it] }
+                    ?: nameIndex.candidates(t.name).firstOrNull { it.platform == Platform.PS }
+                var resolved: Game
+                if (existing != null) {
+                    val fresh = gameDao.byId(existing.id) ?: existing
+                    val updated = fresh.copy(
+                        psnTitleId = t.titleId ?: fresh.psnTitleId,
                         psnPlaytimeMin = t.totalMinutes,
                         psnSyncedAt = now,
-                        coverUrl = existing.coverUrl ?: t.imageUrl,
+                        coverUrl = fresh.coverUrl ?: t.imageUrl,
                     )
                     gameDao.update(updated)
                     nameIndex.replace(updated) // 审查 P1
+                    t.titleId?.let { psnById[it] = updated }
+                    resolved = updated
                     matched++
-                }
-                if (existing == null) {
+                } else {
                     val newGame = Game(
                         name = t.name,
                         platform = Platform.PS,
@@ -396,31 +420,26 @@ object SyncEngine {
                         psnSyncedAt = now,
                     )
                     val newId = gameDao.insert(newGame)
-                    nameIndex.add(newGame.copy(id = newId)) // 审查 P1
+                    resolved = newGame.copy(id = newId)
+                    nameIndex.add(resolved) // 审查 P1
+                    t.titleId?.let { psnById[it] = resolved }
                     created++
-                    // 新建的游戏：差分基线为空 → 本次只落快照基线，不写任何记录
-                    // （v0.18.8：官方历史累计不再摊成假会话，差额在详情页如实说明）
-                    sessionAdded += diffWriteSessions(
-                        sessionDao, snapshotDao,
-                        source = "psn", refKey = "psn:${t.titleId ?: t.name}", refName = t.name,
-                        gameId = newId, totalMin = t.totalMinutes,
-                        prev = null, lastPlayedEpoch = t.lastPlayedEpochMillis?.let { it / 1000 },
-                        sessionSource = SessionSource.PS,
-                        now = now, zone = zone,
-                    ).added
-                } else {
-                    // 已有 PS 游戏：与上次快照差分（PSN 有真实 lastPlayedDateTime，容易落到真实起点）
-                    val refKey = "psn:${t.titleId ?: t.name}"
-                    sessionAdded += diffWriteSessions(
-                        sessionDao, snapshotDao,
-                        source = "psn", refKey = refKey, refName = t.name,
-                        gameId = existing.id, totalMin = t.totalMinutes,
-                        prev = snapshotDao.byKey("psn", refKey),
-                        lastPlayedEpoch = t.lastPlayedEpochMillis?.let { it / 1000 },
-                        sessionSource = SessionSource.PS,
-                        now = now, zone = zone,
-                    ).added
                 }
+                // 快照键优先稳定使用 titleId；某次接口暂时缺 titleId 时继续用已绑定的旧值，
+                // 第一次拿到 titleId 时回查按名字存的旧快照，避免这次增量丢失。
+                val titleKey = t.titleId ?: resolved.psnTitleId?.takeIf { it.isNotBlank() } ?: t.name
+                val refKey = "psn:$titleKey"
+                val nameKey = "psn:${t.name}"
+                val prev = snapshotDao.byKey("psn", refKey)
+                    ?: if (refKey != nameKey) snapshotDao.byKey("psn", nameKey) else null
+                sessionAdded += diffWriteSessions(
+                    sessionDao, snapshotDao,
+                    source = "psn", refKey = refKey, refName = t.name,
+                    gameId = resolved.id, totalMin = t.totalMinutes,
+                    prev = prev, lastPlayedEpoch = t.lastPlayedEpochMillis?.let { it / 1000 },
+                    sessionSource = SessionSource.PS,
+                    now = now, zone = zone,
+                ).added
             }
         }
 
@@ -442,15 +461,15 @@ object SyncEngine {
                     for (g in trophyGames) {
                         val sets = byTitle[g.psnTitleId ?: ""] ?: continue
                         val earned = PsnClient.aggregateTrophySets(sets) ?: continue
-                        gameDao.update(
-                            g.copy(
-                                trophyPlatinum = earned.platinum,
-                                trophyGold = earned.gold,
-                                trophySilver = earned.silver,
-                                trophyBronze = earned.bronze,
-                                trophyProgress = earned.progress,
-                                trophyUpdatedAt = now,
-                            )
+                        // 只写奖杯字段：请求可能耗时数十秒，期间用户改的评分/感想/收藏不能被旧整行覆盖。
+                        gameDao.updateTrophies(
+                            id = g.id,
+                            platinum = earned.platinum,
+                            gold = earned.gold,
+                            silver = earned.silver,
+                            bronze = earned.bronze,
+                            progress = earned.progress,
+                            updatedAt = now,
                         )
                     }
                 }

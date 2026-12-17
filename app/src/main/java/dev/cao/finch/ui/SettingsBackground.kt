@@ -18,6 +18,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -47,19 +49,25 @@ internal fun BackgroundPicker(state: dev.cao.finch.ui.theme.BackgroundState?) {
     val context = LocalContext.current
     val scheme = MaterialTheme.colorScheme
     val scope = rememberCoroutineScope()
+    var copyError by remember { mutableStateOf<String?>(null) }
 
-    // 选图 → 复制进 filesDir → 存路径。失败就什么都不变，不弹错误框（备份/同步那套才有错误提示）。
+    // 选图 → 复制进 filesDir → 存路径。失败保持原样，并在本卡片里给出原因。
     val pickImage = rememberLauncherForActivityResult(
         ActivityResultContracts.GetContent()
     ) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
+        copyError = null
         scope.launch {
-            val copied = withContext(Dispatchers.IO) { copyBackgroundImage(context, uri) }
-            if (copied != null) {
+            val result = withContext(Dispatchers.IO) { copyBackgroundImage(context, uri) }
+            result.onSuccess { copied ->
                 // 换图时顺手删掉旧副本，别在私有目录里攒一堆几十兆的图
                 val old = state?.imagePath
-                if (!old.isNullOrEmpty()) withContext(Dispatchers.IO) { deleteBackgroundImage(context, old) }
+                if (!old.isNullOrEmpty() && old != copied) {
+                    withContext(Dispatchers.IO) { deleteBackgroundImage(context, old) }
+                }
                 state?.selectImage(copied)
+            }.onFailure { e ->
+                copyError = e.message ?: "图片读取失败，请换一张重试"
             }
         }
     }
@@ -114,6 +122,15 @@ internal fun BackgroundPicker(state: dev.cao.finch.ui.theme.BackgroundState?) {
         }
     }
 
+    if (copyError != null) {
+        Spacer(Modifier.height(FinchSpace.xs))
+        Text(
+            copyError!!,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.error,
+        )
+    }
+
     // 自定义图片这一档才显示「选图/更换/移除」，别的档位不需要这些按钮
     if (state != null && state.style == dev.cao.finch.ui.theme.BackgroundStyle.CUSTOM) {
         Spacer(Modifier.height(FinchSpace.sm))
@@ -166,19 +183,39 @@ private fun BackgroundPreview(
     }
 }
 
-/** 把选中的图片复制进 filesDir，返回绝对路径；失败返回 null */
-private fun copyBackgroundImage(context: android.content.Context, uri: android.net.Uri): String? {
+private const val MAX_BACKGROUND_BYTES = 20L * 1024 * 1024
+
+/** 把选中的图片复制进 filesDir（限制 20MB）；失败返回带原因的 Result，交给界面提示。 */
+private fun copyBackgroundImage(context: android.content.Context, uri: android.net.Uri): Result<String> {
+    val stamp = System.currentTimeMillis()
+    val temp = java.io.File(context.filesDir, "background_${stamp}.tmp")
+    val target = java.io.File(context.filesDir, "background_${stamp}.jpg")
     return try {
-        val target = java.io.File(context.filesDir, "background.jpg")
-        context.contentResolver.openInputStream(uri)?.use { input ->
-            target.outputStream().use { output -> input.copyTo(output) }
-        } ?: return null
-        // 加个时间戳后缀避开 Coil 的内存缓存（同名同路径换了内容它不会重读）
-        val stamped = java.io.File(context.filesDir, "background_${System.currentTimeMillis()}.jpg")
-        if (target.renameTo(stamped)) stamped.absolutePath else target.absolutePath
+        val input = context.contentResolver.openInputStream(uri)
+            ?: throw java.io.IOException("无法读取所选图片")
+        input.use { src ->
+            temp.outputStream().use { dst ->
+                val buf = ByteArray(64 * 1024)
+                var total = 0L
+                while (true) {
+                    val n = src.read(buf)
+                    if (n < 0) break
+                    total += n
+                    if (total > MAX_BACKGROUND_BYTES) {
+                        throw java.io.IOException("图片超过 20MB，请换一张小一点的图片")
+                    }
+                    dst.write(buf, 0, n)
+                }
+            }
+        }
+        // 时间戳文件名避开 Coil 的内存缓存（同名同路径换了内容它不会重读）
+        if (!temp.renameTo(target)) throw java.io.IOException("保存背景图片失败，请重试")
+        Result.success(target.absolutePath)
     } catch (e: Exception) {
+        temp.delete()
+        target.delete()
         android.util.Log.w("ImportScreen", "背景图复制失败", e)
-        null
+        Result.failure(e)
     }
 }
 

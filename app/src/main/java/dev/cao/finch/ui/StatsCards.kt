@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
@@ -50,6 +51,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -72,13 +75,13 @@ import dev.cao.finch.ui.theme.FinchShapes
 import java.time.Duration
 import java.time.LocalDate
 import java.time.YearMonth
+import java.util.Locale
 import kotlin.math.max
 import kotlin.math.roundToInt
 
 private val RankGold = Color(0xFFE8B63C)
 private val RankSilver = Color(0xFFA8B0BD)
 private val RankBronze = Color(0xFFC08A5E)
-private val RankNeutral = Color(0xFFD7DCE2)
 
 /**
  * 前三名徽章的文字色。
@@ -90,13 +93,6 @@ private val RankNeutral = Color(0xFFD7DCE2)
  */
 private val RankOnMetal = Color(0xFF241A05)
 
-private fun rankColor(i: Int) = when (i) {
-    0 -> RankGold
-    1 -> RankSilver
-    2 -> RankBronze
-    else -> RankNeutral
-}
-
 /** 玻璃 hero：总时长 + 环比 + Steam 终身时长 */
 @Composable
 internal fun HeroTotalCard(totalMs: Long, prevMs: Long, steamMin: Long, mode: StatsMode, goalMin: Long) {
@@ -107,9 +103,9 @@ internal fun HeroTotalCard(totalMs: Long, prevMs: Long, steamMin: Long, mode: St
     // 像从另一个 App 贴过来的。改用 GlassSurface 的 Hero 档（底色最淡、折射最轻），
     // 让氛围背景直接透上来；文字也随之从固定的 Color.White 换成主题 onSurface 系。
     // 关掉「全面玻璃化」时由 SolidPanel 接管，不会退回一块刺眼的纯色。
-    // 审查 A1：定高 188dp + SpaceBetween，1.3x 字号下 56sp 的数字和底部目标条会互相挤压。
-    // 跟着字号放大（1.0x 仍是 188dp，上限 1.45x）。
-    val heroHeight = 188.dp * LocalDensity.current.fontScale.coerceIn(1f, 1.45f)
+    // 审查 A1：定高 188dp + SpaceBetween，大字号下数字和底部目标条会互相挤压。
+    // 跟着字号放大（1.0x 仍是 188dp，上限 2.0x 以覆盖系统特大字号）。
+    val heroHeight = 188.dp * LocalDensity.current.fontScale.coerceIn(1f, 2f)
     GlassSurface(
         modifier = Modifier
             .fillMaxWidth()
@@ -125,7 +121,7 @@ internal fun HeroTotalCard(totalMs: Long, prevMs: Long, steamMin: Long, mode: St
             verticalArrangement = Arrangement.SpaceBetween,
         ) {
             Text(
-                if (mode == StatsMode.MONTH) "本月总时长" else "今年总时长",
+                if (mode == StatsMode.MONTH) "本期总时长" else "本年总时长",
                 style = MaterialTheme.typography.labelMedium,
                 color = scheme.onSurfaceVariant,
             )
@@ -149,6 +145,11 @@ internal fun HeroTotalCard(totalMs: Long, prevMs: Long, steamMin: Long, mode: St
                     fontWeight = FontWeight.Bold,
                     color = scheme.onSurface,
                     maxLines = 1,
+                    autoSize = TextAutoSize.StepBased(
+                        minFontSize = 24.sp,
+                        maxFontSize = 45.sp,
+                        stepSize = 1.sp,
+                    ),
                 )
             }
             Column {
@@ -161,6 +162,7 @@ internal fun HeroTotalCard(totalMs: Long, prevMs: Long, steamMin: Long, mode: St
                             if (frac >= 1f) "已达成目标 $goalTxt" else "目标 $goalTxt · 还差 ${TimeFormatter.hoursMinutes(Duration.ofMillis((goalMin * 60_000L - totalMs).coerceAtLeast(0L)))}",
                             style = MaterialTheme.typography.bodySmall,
                             color = scheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f),
                         )
                         Spacer(Modifier.width(FinchSpace.sm))
                         Text(
@@ -244,7 +246,7 @@ internal fun MonthReportCard(
     FinchCard(title = "本期报告", icon = Icons.Filled.AutoAwesome) {
         Text(
             buildString {
-                append(if (mode == StatsMode.MONTH) "本月" else "今年")
+                append(if (mode == StatsMode.MONTH) "本期" else "本年")
                 append("玩了 $activeDays 天")
                 if (distinctGames > 0) append("、$distinctGames 款游戏")
                 append("，最长连续 $bestStreak 天。")
@@ -477,6 +479,14 @@ internal fun TopGamesCard(
  */
 @Composable
 private fun TopGameRowItem(index: Int, row: TopGameRow, last: Boolean) {
+    val neutralBg = MaterialTheme.colorScheme.surfaceVariant
+    val badgeColor = when (index) {
+        0 -> RankGold
+        1 -> RankSilver
+        2 -> RankBronze
+        else -> neutralBg
+    }
+    val badgeTextColor = if (index < 3) RankOnMetal else MaterialTheme.colorScheme.onSurfaceVariant
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -487,14 +497,14 @@ private fun TopGameRowItem(index: Int, row: TopGameRow, last: Boolean) {
             Modifier
                 .size(28.dp)
                 .clip(CircleShape)
-                .background(rankColor(index)),
+                .background(badgeColor),
             contentAlignment = Alignment.Center,
         ) {
             Text(
                 "${index + 1}",
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Bold,
-                color = if (index < 3) RankOnMetal else MaterialTheme.colorScheme.onSurface,
+                color = badgeTextColor,
             )
         }
         Spacer(Modifier.width(FinchSpace.md))
@@ -541,7 +551,7 @@ private fun TopGameRowItem(index: Int, row: TopGameRow, last: Boolean) {
             )
             if (row.steamPlaytimeMin != null && row.steamPlaytimeMin > 0) {
                 Text(
-                    "Steam ${TimeFormatter.hoursMinutes(Duration.ofMinutes(row.steamPlaytimeMin))}",
+                    "Steam 终身 ${TimeFormatter.hoursMinutes(Duration.ofMinutes(row.steamPlaytimeMin))}",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -566,21 +576,30 @@ internal fun HeatmapCard(
             val daysInMonth = anchorMonth.lengthOfMonth()
             val leadBlanks = (first.dayOfWeek.value - 1).coerceIn(0, 6)
             val cells = List(leadBlanks) { null } + (1..daysInMonth).map { d ->
-                val key = "%04d-%02d-%02d".format(anchorMonth.year, anchorMonth.monthValue, d)
+                val key = String.format(Locale.ROOT, "%04d-%02d-%02d", anchorMonth.year, anchorMonth.monthValue, d)
                 byDay[key] ?: 0L
             }
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                cells.chunked(7).forEach { week ->
+                cells.chunked(7).forEachIndexed { weekIndex, week ->
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        week.forEach { ms ->
+                        week.forEachIndexed { dayIndex, ms ->
+                            val day = weekIndex * 7 + dayIndex - leadBlanks + 1
                             val frac = if (ms == null) -1f else ms.toFloat() / maxMs
+                            val description = if (day in 1..daysInMonth) {
+                                heatmapDayDescription(day, ms ?: 0L)
+                            } else null
                             Box(
                                 Modifier
                                     .weight(1f)
                                     .height(22.dp)
+                                    .then(
+                                        if (description != null) {
+                                            Modifier.semantics { contentDescription = description }
+                                        } else Modifier
+                                    )
                                     .clip(RoundedCornerShape(6.dp))
                                     .background(heatColor(frac, ms == null)),
                             )
@@ -616,13 +635,13 @@ internal fun HeatmapCard(
             ) {
                 (1..12).forEach { m ->
                     val ym = YearMonth.of(anchorMonth.year, m)
+                    val first = ym.atDay(1)
+                    val lead = (first.dayOfWeek.value - 1).coerceIn(0, 6)
                     // 一整年 365 格、每格一次 String.format，原本随每次重组重算。
                     // 数据只在 byDay 换月份/换年份时变，按 (ym, byDay) 记住即可。
                     val cells = remember(ym, byDay) {
-                        val first = ym.atDay(1)
-                        val lead = (first.dayOfWeek.value - 1).coerceIn(0, 6)
                         List(lead) { null } + (1..ym.lengthOfMonth()).map { d ->
-                            val key = "%04d-%02d-%02d".format(ym.year, m, d)
+                            val key = String.format(Locale.ROOT, "%04d-%02d-%02d", ym.year, m, d)
                             byDay[key] ?: 0L
                         }
                     }
@@ -632,13 +651,22 @@ internal fun HeatmapCard(
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        cells.chunked(7).forEach { week ->
+                        cells.chunked(7).forEachIndexed { weekIndex, week ->
                             Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                                week.forEach { ms ->
+                                week.forEachIndexed { dayIndex, ms ->
+                                    val day = weekIndex * 7 + dayIndex - lead + 1
                                     val frac = if (ms == null) -1f else ms.toFloat() / maxMs
+                                    val description = if (day in 1..ym.lengthOfMonth()) {
+                                        heatmapDayDescription(day, ms ?: 0L)
+                                    } else null
                                     Box(
                                         Modifier
                                             .size(11.dp)
+                                            .then(
+                                                if (description != null) {
+                                                    Modifier.semantics { contentDescription = description }
+                                                } else Modifier
+                                            )
                                             .clip(RoundedCornerShape(3.dp))
                                             .background(heatColor(frac, ms == null)),
                                     )
@@ -661,8 +689,23 @@ private fun heatColor(frac: Float, blank: Boolean): Color {
         frac < 0.25f -> base.copy(alpha = 0.25f)
         frac < 0.5f -> base.copy(alpha = 0.45f)
         frac < 0.75f -> base.copy(alpha = 0.7f)
-        else -> MaterialTheme.colorScheme.tertiary
+        else -> base
     }
+}
+
+/** 热力格的读屏文案（纯函数，单测可直接调用） */
+internal fun heatmapDayDescription(day: Int, totalMs: Long): String {
+    if (totalMs <= 0L) return "${day}日，没有游玩记录"
+    val minutes = totalMs / 60_000L
+    if (minutes <= 0L) return "${day}日，不到1分钟"
+    val hours = minutes / 60L
+    val mins = minutes % 60L
+    val duration = when {
+        hours > 0L && mins > 0L -> "${hours}小时${mins}分"
+        hours > 0L -> "${hours}小时"
+        else -> "${mins}分钟"
+    }
+    return "${day}日，$duration"
 }
 
 /**

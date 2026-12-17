@@ -23,12 +23,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import dev.cao.finch.ui.design.FinchButton
 import dev.cao.finch.ui.design.FinchButtonVariant
 import dev.cao.finch.ui.design.FinchCard
 import dev.cao.finch.ui.design.FinchSpace
 import dev.cao.finch.ui.design.FinchTextField
+import dev.cao.finch.ui.theme.finchBundle
 
 @Composable
 internal fun PsnImportCard(importViewModel: ImportViewModel) {
@@ -152,18 +156,25 @@ internal fun SwitchImportCard(importViewModel: ImportViewModel) {
 @Composable
 internal fun SyncNote(state: ImportViewModel.SyncState) {
     val scheme = MaterialTheme.colorScheme
+    val successColor = finchBundle().accentText
     when (state) {
         is ImportViewModel.SyncState.Done -> {
             Spacer(Modifier.height(FinchSpace.sm))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = scheme.primary, modifier = Modifier.size(15.dp))
+            Row(
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = successColor, modifier = Modifier.size(15.dp))
                 Spacer(Modifier.width(FinchSpace.xs))
-                Text(state.message, style = MaterialTheme.typography.bodySmall, color = scheme.primary)
+                Text(state.message, style = MaterialTheme.typography.bodySmall, color = successColor)
             }
         }
         is ImportViewModel.SyncState.Failed -> {
             Spacer(Modifier.height(FinchSpace.sm))
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 Icon(Icons.Filled.ErrorOutline, contentDescription = null, tint = scheme.error, modifier = Modifier.size(15.dp))
                 Spacer(Modifier.width(FinchSpace.xs))
                 Text(state.message, style = MaterialTheme.typography.bodySmall, color = scheme.error)

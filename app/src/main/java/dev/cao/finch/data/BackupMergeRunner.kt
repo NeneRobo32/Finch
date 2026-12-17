@@ -28,6 +28,9 @@ object BackupMergeRunner {
 
     /** 解压上限，与 `BackupManager.MAX_DB_BYTES` 同口径 */
     private const val MAX_DB_BYTES = 200L * 1024 * 1024
+    private const val MAX_META_BYTES = 64L * 1024
+
+    private data class BackupMeta(val app: String?, val version: Int?, val exportedAt: String?)
 
     /** 备份里读出来的四张表；[close] 负责关只读连接并删临时文件 */
     private class BackupSnapshot(
@@ -106,13 +109,19 @@ object BackupMergeRunner {
                 // 会话：按「目标 gameId + 来源 + 起点」去重，只补本地没有的
                 val present = HashSet<String>(sessionDao.countAll() * 2)
                 for (existing in sessionDao.allSessions()) {
-                    present += sessionKey(existing.gameId, existing.source, toMillis(existing.startTime))
+                    present += sessionKey(
+                        existing.gameId, existing.source, toMillis(existing.startTime),
+                        existing.endTime?.let(::toMillis), existing.note,
+                    )
                 }
                 var sessionsAdded = 0
                 var sessionsSkipped = 0
                 for (incoming in backup.sessions) {
                     val target = idMap[incoming.gameId] ?: continue
-                    val key = sessionKey(target, incoming.source, toMillis(incoming.startTime))
+                    val key = sessionKey(
+                        target, incoming.source, toMillis(incoming.startTime),
+                        incoming.endTime?.let(::toMillis), incoming.note,
+                    )
                     if (!present.add(key)) {
                         sessionsSkipped++
                         continue
@@ -169,10 +178,8 @@ object BackupMergeRunner {
      */
     private fun openBackup(context: Context, zipFile: File): BackupSnapshot {
         val meta = readMeta(zipFile)
-        val metaVersion = meta.first ?: -1
-        if (metaVersion > FINCH_DB_VERSION) {
-            throw IOException("备份来自更新版本的应用（schema v$metaVersion > v$FINCH_DB_VERSION），请先升级 App")
-        }
+        val metaVersion = meta.version ?: -1
+        BackupManager.validateBackupMeta(meta.app, metaVersion, FINCH_DB_VERSION)?.let { throw IOException(it) }
         val extracted = File(context.cacheDir, "merge-$DB_NAME")
         extracted.delete()
         unzip(zipFile, extracted)
@@ -185,6 +192,9 @@ object BackupMergeRunner {
             Unit
         }
         try {
+            if (sqlite.version > FINCH_DB_VERSION || sqlite.version != metaVersion) {
+                throw IOException("备份元信息与数据库版本不一致（meta v$metaVersion / db v${sqlite.version}）")
+            }
             val present = CORE_TABLES.filter { hasTable(sqlite, it) }.toSet()
             val missing = BackupManager.missingCoreTables(present, sqlite.version)
             if (missing.isNotEmpty()) {
@@ -192,11 +202,11 @@ object BackupMergeRunner {
             }
             return BackupSnapshot(
                 schemaVersion = sqlite.version,
-                exportedAt = meta.second,
+                exportedAt = meta.exportedAt,
                 games = readGames(sqlite),
                 sessions = readSessions(sqlite),
                 snapshots = readSnapshots(sqlite),
-                follows = readFollows(sqlite),
+                follows = if (hasTable(sqlite, "release_follows")) readFollows(sqlite) else emptyList(),
                 close = close,
             )
         } catch (e: Exception) {
@@ -211,19 +221,20 @@ object BackupMergeRunner {
         db.rawQuery("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", arrayOf(name))
             .use { it.moveToFirst() }
 
-    /** 备份 meta.json 的 (schemaVersion, exportedAt)；缺失或损坏抛异常 */
-    private fun readMeta(zipFile: File): Pair<Int?, String?> {
+    /** 备份 meta.json；缺失或损坏抛异常，读取前限制条目大小。 */
+    private fun readMeta(zipFile: File): BackupMeta {
         try {
             ZipInputStream(zipFile.inputStream().buffered()).use { zip ->
                 while (true) {
                     val entry = zip.nextEntry ?: break
                     if (entry.name == META_ENTRY) {
-                        val text = zip.readBytes().toString(Charsets.UTF_8)
+                        val text = BackupManager.readEntryLimited(zip, MAX_META_BYTES, META_ENTRY).toString(Charsets.UTF_8)
                         zip.closeEntry()
                         val json = org.json.JSONObject(text)
+                        val app = if (json.has("app") && !json.isNull("app")) json.optString("app") else null
                         val version = if (json.has("schemaVersion")) json.optInt("schemaVersion") else null
                         val exported = if (json.has("exportedAt")) json.optString("exportedAt") else null
-                        return version to exported
+                        return BackupMeta(app, version, exported)
                     }
                     zip.closeEntry()
                 }
@@ -242,17 +253,7 @@ object BackupMergeRunner {
                     val entry = zip.nextEntry ?: break
                     if (entry.name == DB_ENTRY) {
                         out.outputStream().use { os ->
-                            val buf = ByteArray(64 * 1024)
-                            var total = 0L
-                            while (true) {
-                                val n = zip.read(buf)
-                                if (n < 0) break
-                                total += n
-                                if (total > MAX_DB_BYTES) {
-                                    throw IOException("备份文件异常（解压后超过 200MB），已中止")
-                                }
-                                os.write(buf, 0, n)
-                            }
+                            BackupManager.copyLimited(zip, os, MAX_DB_BYTES, "备份数据库")
                         }
                         found = true
                     }
@@ -327,16 +328,21 @@ object BackupMergeRunner {
         "SELECT * FROM play_sessions ORDER BY id", null,
     ).use { c ->
         val out = ArrayList<PlaySession>(c.count)
+        val estimatedCol = c.getColumnIndex("estimated")
         while (c.moveToNext()) {
             val start = c.time("startTime") ?: continue
+            val end = c.time("endTime") ?: continue // 备份里的进行中会话不能变成幽灵计时
+            // 旧版对账摊出的估算会话早已在 DB19 清除，合并恢复也不能把它们拌回来
+            if (estimatedCol >= 0 && !c.isNull(estimatedCol) && c.getInt(estimatedCol) == 1) continue
+            val source = c.str("source")?.let { name ->
+                SessionSource.entries.firstOrNull { it.name == name }
+            } ?: continue // 未知来源不能静默降级为 MANUAL，避免污染去重键
             out += PlaySession(
                 id = c.getLong(c.getColumnIndexOrThrow("id")),
                 gameId = c.getLong(c.getColumnIndexOrThrow("gameId")),
                 startTime = start,
-                endTime = c.time("endTime"),
-                source = c.str("source")?.let { name ->
-                    SessionSource.entries.firstOrNull { it.name == name }
-                } ?: SessionSource.MANUAL,
+                endTime = end,
+                source = source,
                 pauseAccumMs = c.long("pauseAccumMs") ?: 0L,
                 pauseStartedAt = c.time("pauseStartedAt"),
                 note = c.str("note"),
