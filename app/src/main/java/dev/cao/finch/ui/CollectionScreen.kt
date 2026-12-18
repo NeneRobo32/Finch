@@ -535,7 +535,7 @@ private fun CollectionDetail(
             ghost = true,
         )
         Spacer(Modifier.height(FinchSpace.sm))
-        // v0.34：可旋转的 3D 实体模型（NS1/NS2 卡带、PS4/PS5 光盘盒），拖动看背面、双击回正
+        // v0.35：可旋转的 3D 实体模型（NS1/NS2 真实 GLB 卡带、PS4/PS5 蓝光盒），拖动旋转、双击回正
         CollectionModelViewer(item = item, modifier = Modifier.fillMaxWidth())
         Spacer(Modifier.height(FinchSpace.lg))
         Row(verticalAlignment = Alignment.CenterVertically) {

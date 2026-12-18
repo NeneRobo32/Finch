@@ -1,0 +1,66 @@
+package dev.cao.finch.ui
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+
+/**
+ * v0.35 本地 3D 查看器资源策略：
+ * - 只允许 https://finch.local/ 下的页面、three.js 脚本与两个 GLB 卡带模型；
+ * - 其他协议/主机 403，路径穿越/未知文件/未放行后缀 404；
+ * - 打包进 APK 的 GLB 确实是有效模型文件（glTF 头 + 足够体积）。
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class CollectionViewerAssetsTest {
+
+    private val context get() = RuntimeEnvironment.getApplication()
+
+    private fun bytes(response: android.webkit.WebResourceResponse): ByteArray =
+        response.data!!.use { it.readBytes() }
+
+    @Test
+    fun `放行本地查看器的页面脚本与两个卡带模型`() {
+        val index = serveViewerAsset(context, "https", "finch.local", "/index.html")
+        assertEquals(200, index.statusCode)
+        assertEquals("text/html", index.mimeType)
+        val html = String(bytes(index), Charsets.UTF_8)
+        assertTrue(html.contains("finch3d.js"))
+        assertTrue(html.contains("stage"))
+
+        val script = serveViewerAsset(context, "https", "finch.local", "/finch3d.js")
+        assertEquals(200, script.statusCode)
+        assertEquals("application/javascript", script.mimeType)
+        val js = bytes(script)
+        assertTrue("查看器脚本应打包含 three.js 与业务逻辑", js.size > 500_000)
+        val jsText = String(js, Charsets.ISO_8859_1)
+        assertTrue(jsText.contains("Finch3D"))
+        assertTrue(jsText.contains("ns2") && jsText.contains(".glb"))
+
+        for (name in listOf("/models/ns1.glb", "/models/ns2.glb")) {
+            val response = serveViewerAsset(context, "https", "finch.local", name)
+            assertEquals(200, response.statusCode)
+            assertEquals("model/gltf-binary", response.mimeType)
+            val data = bytes(response)
+            assertTrue(name + " 应有模型体积", data.size > 4_000_000)
+            assertEquals("glTF", String(data, 0, 4, Charsets.US_ASCII))
+        }
+    }
+
+    @Test
+    fun `拒绝其他协议主机路径穿越与未知文件`() {
+        assertEquals(403, serveViewerAsset(context, "http", "finch.local", "/index.html").statusCode)
+        assertEquals(403, serveViewerAsset(context, "https", "evil.example", "/index.html").statusCode)
+        assertEquals(403, serveViewerAsset(context, null, "finch.local", "/index.html").statusCode)
+        assertEquals(404, serveViewerAsset(context, "https", "finch.local", "/../AndroidManifest.xml").statusCode)
+        assertEquals(404, serveViewerAsset(context, "https", "finch.local", "/models/../../x.glb").statusCode)
+        assertEquals(404, serveViewerAsset(context, "https", "finch.local", "/THIRD_PARTY_NOTICES.txt").statusCode)
+        assertEquals(404, serveViewerAsset(context, "https", "finch.local", "/nope.js").statusCode)
+        assertEquals(404, serveViewerAsset(context, "https", "finch.local", "/").statusCode)
+        assertEquals(404, serveViewerAsset(context, "https", "finch.local", null).statusCode)
+    }
+}
