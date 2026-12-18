@@ -20,10 +20,10 @@ class Converters {
 }
 
 /** Room schema 版本（迁移与备份校验共用） */
-const val FINCH_DB_VERSION = 23
+const val FINCH_DB_VERSION = 24
 
 @Database(
-    entities = [Game::class, PlaySession::class, PlaytimeSnapshot::class, ReleaseFollow::class],
+    entities = [Game::class, PlaySession::class, PlaytimeSnapshot::class, ReleaseFollow::class, CollectionItem::class],
     version = FINCH_DB_VERSION,
     exportSchema = true,
 )
@@ -33,6 +33,7 @@ abstract class FinchDatabase : RoomDatabase() {
     abstract fun sessionDao(): SessionDao
     abstract fun snapshotDao(): SnapshotDao
     abstract fun releaseFollowDao(): ReleaseFollowDao
+    abstract fun collectionDao(): CollectionDao
 
     companion object {
         val MIGRATION_1_2 = object : Migration(1, 2) {
@@ -329,6 +330,31 @@ abstract class FinchDatabase : RoomDatabase() {
             }
         }
 
+        // v0.33（DB 24）：实体收藏表。纯新增独立表，不动 games / play_sessions / release_follows；
+        // 收藏只记平台四档（NS1/NS2/PS4/PS5）与入手信息，不记地区/包装版本，不分实体版数字版。
+        val MIGRATION_23_24 = object : Migration(23, 24) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `collection_items` (" +
+                        "`uid` TEXT NOT NULL, " +
+                        "`title` TEXT NOT NULL, " +
+                        "`platform` TEXT NOT NULL, " +
+                        "`catalogId` TEXT, " +
+                        "`gameId` INTEGER, " +
+                        "`coverUrl` TEXT, " +
+                        "`priceMinor` INTEGER NOT NULL, " +
+                        "`paidUnrecorded` INTEGER NOT NULL, " +
+                        "`currency` TEXT NOT NULL, " +
+                        "`acquiredDate` TEXT, " +
+                        "`source` TEXT, " +
+                        "`note` TEXT, " +
+                        "`addedAt` INTEGER NOT NULL, " +
+                        "`createdAt` INTEGER NOT NULL, " +
+                        "PRIMARY KEY(`uid`))"
+                )
+            }
+        }
+
         // v0.26.1（DB 22）：删掉会话标签列。标签只用于「记录」页筛选与「总结」页的标签分布，
         // 两者都已移除，留着列只会让每次写入多带一个永远没人读的字段。
         // 重建表按 Room 生成的 schema 顺序排（tag 在 note 之前），数据原样搬过去。
@@ -364,6 +390,7 @@ abstract class FinchDatabase : RoomDatabase() {
             MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13,
             MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18,
             MIGRATION_18_19, MIGRATION_19_20, MIGRATION_20_21, MIGRATION_21_22, MIGRATION_22_23,
+            MIGRATION_23_24,
         )
 
         fun build(context: Context): FinchDatabase =

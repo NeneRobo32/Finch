@@ -26,7 +26,7 @@ import org.robolectric.annotation.SQLiteMode
  * Room 挂全量 MIGRATION_* 打开（Room 自带 schema 校验，迁移 SQL 与实体不一致会抛
  * IllegalStateException —— v0.15.0 的启动闪退就是这么炸的）→ 断言样例数据保留、列值正确。
  *
- * 覆盖起始版本 7..22 逐版升到 FINCH_DB_VERSION=23。
+ * 覆盖起始版本 7..23 逐版升到 FINCH_DB_VERSION=24。
  * 1..6 无 schema JSON（schemas 从 7 起入库），无法起测，已在报告注明。
  */
 @RunWith(RobolectricTestRunner::class)
@@ -99,6 +99,50 @@ class MigrationTest {
 
     @Test
     fun `v22升级到当前_数据保留`() = checkFrom(22)
+
+    @Test
+    fun `v23升级到当前_数据保留`() = checkFrom(23)
+
+    // ---- 专项：23→24 新增收藏表（纯加表，不动既有四张表）----
+
+    @Test
+    fun `v23到24_收藏表新增可读写_旧数据保留`() {
+        createOldDb(23)
+        val room = openWithMigrations()
+        try {
+            runBlocking {
+                val dao = room.collectionDao()
+                assertEquals(0, dao.countAll())
+                val item = CollectionItem(
+                    uid = "u-1",
+                    title = "战神：诸神黄昏",
+                    platform = CollectionPlatform.PS5,
+                    priceMinor = 39800L,
+                    paidUnrecorded = false,
+                    currency = CollectionCurrency.HKD,
+                    acquiredDate = "2026-12-18",
+                    source = "香港",
+                    note = "首发",
+                    addedAt = 1700000000000L,
+                    createdAt = 1700000000000L,
+                )
+                dao.insert(item)
+                assertEquals(item, dao.byUid("u-1"))
+                assertEquals(1, dao.countAll())
+                // 升级前的游戏/会话/关注数据都还在
+                assertEquals(2, room.gameDao().count())
+                assertEquals("Sample Follow", room.releaseFollowDao().byKey("k1")?.name)
+                // 编辑（更新）与删除都能用
+                dao.update(item.copy(note = "已改备注", platform = CollectionPlatform.NS2))
+                assertEquals("已改备注", dao.byUid("u-1")?.note)
+                assertEquals(CollectionPlatform.NS2, dao.byUid("u-1")?.platform)
+                dao.deleteByUid("u-1")
+                assertEquals(0, dao.countAll())
+            }
+        } finally {
+            room.close()
+        }
+    }
 
     // ---- 专项：22→23 关注表补价格快照列 ----
 
@@ -287,13 +331,21 @@ class MigrationTest {
     }
 
     @Test
-    fun `新装库直接建v22_可正常读写`() {
-        // 无旧文件：Room 直接按实体建 v22（与迁移结果同构是 Room 校验口径统一的前提）
+    fun `新装库直接建v24_可正常读写`() {
+        // 无旧文件：Room 直接按实体建 v24（与迁移结果同构是 Room 校验口径统一的前提）
         val room = openWithMigrations()
         try {
             runBlocking {
                 assertEquals(0, room.gameDao().count())
                 assertTrue(room.sessionDao().totalMsForGame(1L) == 0L)
+                // 新装的 v24 收藏表同样能写能读
+                val item = CollectionItem(
+                    uid = "fresh-1",
+                    title = "新装样例收藏",
+                    platform = CollectionPlatform.NS1,
+                )
+                room.collectionDao().insert(item)
+                assertEquals(item, room.collectionDao().byUid("fresh-1"))
                 // 新装库直接可用（外键先建游戏）：会话能写能读
                 val gid = room.gameDao().insert(Game(name = "新装样例", platform = Platform.PC))
                 room.sessionDao().insert(

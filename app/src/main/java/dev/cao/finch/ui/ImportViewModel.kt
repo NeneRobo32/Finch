@@ -51,6 +51,8 @@ internal fun mergeDoneText(report: MergeReport): String {
             if (report.sessionsAdded > 0) add("补入 ${report.sessionsAdded} 条记录")
             if (report.snapshotsMerged > 0) add("${report.snapshotsMerged} 份平台快照")
             if (report.followsAdded > 0) add("${report.followsAdded} 个关注")
+            if (report.collectionAdded > 0) add("${report.collectionAdded} 件收藏")
+            if (report.collectionUpdated > 0) add("更新 ${report.collectionUpdated} 件收藏")
         }
         append(parts.joinToString("、"))
         if (report.sessionsSkipped > 0) append("；${report.sessionsSkipped} 条记录本地已有，跳过")

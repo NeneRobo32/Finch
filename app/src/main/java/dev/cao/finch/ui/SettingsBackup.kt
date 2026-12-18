@@ -142,6 +142,7 @@ internal fun BackupCard(importViewModel: ImportViewModel) {
             subtitle = buildString {
                 append("备份里有 ${summary.gameCount} 款游戏、${summary.sessionCount} 条记录")
                 if (summary.followCount > 0) append("、${summary.followCount} 个关注")
+                if (summary.collectionCount > 0) append("、${summary.collectionCount} 件收藏")
                 append("。合并只补不删，本地已有的记录不会被移除。")
             },
             confirmLabel = "开始合并",

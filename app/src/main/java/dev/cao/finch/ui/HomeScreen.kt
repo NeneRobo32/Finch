@@ -41,6 +41,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material.icons.filled.VideogameAsset
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -154,6 +155,8 @@ fun HomeScreen(
     // rememberSaveable：旋转/进程重建后搜索、筛选、详情页位置都不丢
     var showAddDialog by rememberSaveable { mutableStateOf(false) }
     var selectedGameId by rememberSaveable { mutableStateOf<Long?>(null) }
+    // v0.33 实体收藏：从主页页头右上角进入，作为主页内的全屏子页面覆盖（不新增底栏 tab）
+    var showCollection by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
     var statusFilter by rememberSaveable { mutableStateOf<dev.cao.finch.data.GameStatus?>(null) }
     var favOnly by rememberSaveable { mutableStateOf(false) }
@@ -195,6 +198,7 @@ fun HomeScreen(
     val selectedGame = games.firstOrNull { it.id == selectedGameId }
     BackHandler(enabled = selectedGame != null) { selectedGameId = null }
 
+    Box(Modifier.fillMaxSize()) {
     AnimatedContent(
         targetState = selectedGameId,
         transitionSpec = {
@@ -243,6 +247,7 @@ fun HomeScreen(
                 onPause = { startTimerService(context, TimerNotifications.ACTION_PAUSE) },
                 onResume = { startTimerService(context, TimerNotifications.ACTION_RESUME) },
                 viewModel = viewModel,
+                onOpenCollection = { showCollection = true },
             )
         } else {
             HomeLibrary(
@@ -277,8 +282,14 @@ fun HomeScreen(
                 onAdd = { showAddDialog = true },
                 onOpen = { selectedGameId = it },
                 onDelete = { viewModel.deleteGame(it) },
+                onOpenCollection = { showCollection = true },
             )
         }
+    }
+    // 收藏页覆盖在主页之上：自带不透明底色与返回键处理，底栏保持原样（不新增 tab）
+    if (showCollection) {
+        CollectionScreen(onBack = { showCollection = false })
+    }
     }
 
     if (showAddDialog) {
@@ -326,6 +337,7 @@ private fun HomeLibrary(
     onAdd: () -> Unit,
     onOpen: (Long) -> Unit,
     onDelete: (Long) -> Unit,
+    onOpenCollection: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
     val q = query.trim().lowercase()
@@ -388,6 +400,15 @@ private fun HomeLibrary(
                         FinchHeader(
                             title = "游戏库",
                             subtitle = homeSubtitle(games.size, thisMonthTotal, today),
+                            actions = {
+                                FinchButton(
+                                    text = "收藏",
+                                    onClick = onOpenCollection,
+                                    variant = FinchButtonVariant.Glass,
+                                    icon = Icons.Filled.VideoLibrary,
+                                    compact = true,
+                                )
+                            },
                         )
                     }
                     item(key = "hero") {

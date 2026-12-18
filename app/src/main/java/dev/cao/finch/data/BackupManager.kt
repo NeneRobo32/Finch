@@ -42,14 +42,17 @@ object BackupManager {
     internal const val MAX_ARCHIVE_BYTES = 200L * 1024 * 1024
     private const val MAX_META_BYTES = 64L * 1024
 
-    /** 备份必备核心表全集（release_follows 自 DB 12 起才有） */
-    private val CORE_TABLES = listOf("games", "play_sessions", "playtime_snapshots", "release_follows")
+    /** 备份必备核心表全集（release_follows 自 DB 12 起、collection_items 自 DB 24 起才有） */
+    private val CORE_TABLES =
+        listOf("games", "play_sessions", "playtime_snapshots", "release_follows", "collection_items")
 
     /** 备份应含核心表中缺失的部分（纯函数，单测直接调用）：
-     *  [schemaVersion] ≥ 12 还须有 release_follows（DB 12 才建表） */
+     *  [schemaVersion] ≥ 12 还须有 release_follows（DB 12 才建表）；
+     *  [schemaVersion] ≥ 24 还须有 collection_items（DB 24 才建表，旧备份缺表照常可导） */
     internal fun missingCoreTables(presentTables: Set<String>, schemaVersion: Int): List<String> {
         val required = mutableListOf("games", "play_sessions", "playtime_snapshots")
         if (schemaVersion >= 12) required += "release_follows"
+        if (schemaVersion >= 24) required += "collection_items"
         return required.filterNot { it in presentTables }
     }
 

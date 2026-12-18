@@ -32,7 +32,7 @@ object BackupMergeRunner {
 
     private data class BackupMeta(val app: String?, val version: Int?, val exportedAt: String?)
 
-    /** 备份里读出来的四张表；[close] 负责关只读连接并删临时文件 */
+    /** 备份里读出来的各张表；[close] 负责关只读连接并删临时文件 */
     private class BackupSnapshot(
         val schemaVersion: Int,
         val exportedAt: String?,
@@ -40,6 +40,7 @@ object BackupMergeRunner {
         val sessions: List<PlaySession>,
         val snapshots: List<PlaytimeSnapshot>,
         val follows: List<ReleaseFollow>,
+        val collection: List<CollectionItem>,
         val close: () -> Unit,
     )
 
@@ -53,6 +54,7 @@ object BackupMergeRunner {
                 gameCount = backup.games.size,
                 sessionCount = backup.sessions.size,
                 followCount = backup.follows.size,
+                collectionCount = backup.collection.size,
                 sampleNames = backup.games.sortedByDescending { it.createdAt }.take(3).map { it.name },
             )
         } finally {
@@ -77,6 +79,7 @@ object BackupMergeRunner {
                 val sessionDao = db.sessionDao()
                 val snapshotDao = db.snapshotDao()
                 val followDao = db.releaseFollowDao()
+                val collectionDao = db.collectionDao()
 
                 // 备份旧 id → 当前库 id，会话靠它重新挂外键
                 val idMap = HashMap<Long, Long>(backup.games.size * 2)
@@ -155,6 +158,24 @@ object BackupMergeRunner {
                     followsAdded++
                 }
 
+                // 实体收藏（v0.33）：按 uid 认同一条；本机没有就补入，已有按恢复模式决定
+                // 保留本地或让备份覆盖。只补不删，本机独有的藏品原样保留。
+                var collectionAdded = 0
+                var collectionUpdated = 0
+                for (incoming in backup.collection) {
+                    val local = collectionDao.byUid(incoming.uid)
+                    if (local == null) {
+                        collectionDao.insert(incoming)
+                        collectionAdded++
+                    } else {
+                        val merged = mergeCollectionItem(local, incoming, mode)
+                        if (merged != local) {
+                            collectionDao.update(merged)
+                            collectionUpdated++
+                        }
+                    }
+                }
+
                 MergeReport(
                     gamesAdded = gamesAdded,
                     gamesMatched = gamesMatched,
@@ -163,6 +184,8 @@ object BackupMergeRunner {
                     sessionsSkipped = sessionsSkipped,
                     snapshotsMerged = snapshotsMerged,
                     followsAdded = followsAdded,
+                    collectionAdded = collectionAdded,
+                    collectionUpdated = collectionUpdated,
                 )
             }
         } finally {
@@ -207,6 +230,7 @@ object BackupMergeRunner {
                 sessions = readSessions(sqlite),
                 snapshots = readSnapshots(sqlite),
                 follows = if (hasTable(sqlite, "release_follows")) readFollows(sqlite) else emptyList(),
+                collection = if (hasTable(sqlite, "collection_items")) readCollection(sqlite) else emptyList(),
                 close = close,
             )
         } catch (e: Exception) {
@@ -215,7 +239,8 @@ object BackupMergeRunner {
         }
     }
 
-    private val CORE_TABLES = listOf("games", "play_sessions", "playtime_snapshots", "release_follows")
+    private val CORE_TABLES =
+        listOf("games", "play_sessions", "playtime_snapshots", "release_follows", "collection_items")
 
     private fun hasTable(db: SQLiteDatabase, name: String): Boolean =
         db.rawQuery("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", arrayOf(name))
@@ -391,6 +416,38 @@ object BackupMergeRunner {
                 discountText = c.str("discountText"),
                 saleEndIso = c.str("saleEndIso"),
                 productId = c.str("productId"),
+            )
+        }
+        out
+    }
+
+    /** 实体收藏表（v0.33 / DB 24 起才有；旧备份在 openBackup 里已按缺表返回空） */
+    private fun readCollection(db: SQLiteDatabase): List<CollectionItem> = db.rawQuery(
+        "SELECT * FROM collection_items ORDER BY addedAt DESC, uid ASC", null,
+    ).use { c ->
+        val out = ArrayList<CollectionItem>(c.count)
+        while (c.moveToNext()) {
+            val uid = c.str("uid") ?: continue
+            val title = c.str("title") ?: continue
+            val platform = CollectionPlatform.fromName(c.str("platform")) ?: continue
+            val currency = CollectionCurrency.fromName(c.str("currency")) ?: CollectionCurrency.CNY
+            val price = c.long("priceMinor") ?: 0L
+            val unrecorded = c.int("paidUnrecorded") == 1
+            out += CollectionItem(
+                uid = uid,
+                title = title,
+                platform = platform,
+                catalogId = c.str("catalogId"),
+                gameId = c.long("gameId"),
+                coverUrl = c.str("coverUrl"),
+                priceMinor = if (unrecorded) 0L else price.coerceAtLeast(0L),
+                paidUnrecorded = unrecorded,
+                currency = currency,
+                acquiredDate = c.str("acquiredDate"),
+                source = c.str("source"),
+                note = c.str("note"),
+                addedAt = c.long("addedAt") ?: System.currentTimeMillis(),
+                createdAt = c.long("createdAt") ?: System.currentTimeMillis(),
             )
         }
         out

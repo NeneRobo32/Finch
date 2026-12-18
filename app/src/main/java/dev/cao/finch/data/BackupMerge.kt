@@ -37,9 +37,13 @@ data class MergeReport(
     val sessionsSkipped: Int = 0,
     val snapshotsMerged: Int = 0,
     val followsAdded: Int = 0,
+    val collectionAdded: Int = 0,
+    val collectionUpdated: Int = 0,
 ) {
     /** 实际写进库的行数（匹配但字段没变的不算） */
-    val rowsWritten: Int get() = gamesAdded + gamesUpdated + sessionsAdded + snapshotsMerged + followsAdded
+    val rowsWritten: Int
+        get() = gamesAdded + gamesUpdated + sessionsAdded + snapshotsMerged + followsAdded +
+            collectionAdded + collectionUpdated
 }
 
 /** 备份文件概览：选完文件先给用户看清楚「这里面有什么」，再让他选恢复方式 */
@@ -49,6 +53,8 @@ data class BackupSummary(
     val gameCount: Int,
     val sessionCount: Int,
     val followCount: Int,
+    /** 备份里的实体藏品数（旧备份没有这张表时按 0 显示） */
+    val collectionCount: Int,
     /** 前几款游戏名，弹窗里给个具体感（空库时为空） */
     val sampleNames: List<String>,
 )
@@ -173,6 +179,21 @@ internal fun mergeOverwrite(local: Game, incoming: Game): Game =
 internal fun mergeGame(local: Game, incoming: Game, mode: RestoreMode): Game = when (mode) {
     RestoreMode.KEEP_EDIT -> mergeKeepEdit(local, incoming)
     RestoreMode.OVERWRITE_MATCHED -> mergeOverwrite(local, incoming)
+}
+
+/**
+ * 实体藏品的合并（v0.33）：天然键是添加时生成的 uid。
+ * - 保留已有编辑：本机这一条整条不动
+ * - 覆盖匹配记录：用备份里的整条内容覆盖（uid 保持一致）
+ * 备份独有 / 本机独有的条目由执行器直接补入或保留，两种模式都不删。
+ */
+internal fun mergeCollectionItem(
+    local: CollectionItem,
+    incoming: CollectionItem,
+    mode: RestoreMode,
+): CollectionItem = when (mode) {
+    RestoreMode.KEEP_EDIT -> local
+    RestoreMode.OVERWRITE_MATCHED -> incoming.copy(uid = local.uid)
 }
 
 /** 每个来源（Steam / PSN / 奖杯）各比各的同步时间；一边缺时间时让另一边提供。 */

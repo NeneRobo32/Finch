@@ -26,6 +26,7 @@ import androidx.activity.compose.LocalActivity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
+import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.cao.finch.TimeFormatter
 import dev.cao.finch.data.Game
 import dev.cao.finch.data.GameStatsRow
@@ -59,6 +60,8 @@ fun GameDetailScreen(
     onPause: () -> Unit = {},
     onResume: () -> Unit = {},
     viewModel: FinchViewModel,
+    /** v0.33：游戏详情里的「实体收藏」小卡点「打开收藏」时回调；null = 只展示不跳转 */
+    onOpenCollection: (() -> Unit)? = null,
 ) {
     // 本次会话已玩时长（实时走秒，扣掉暂停；空闲时不每秒空转）
     var elapsedText by remember { mutableStateOf("00:00:00") }
@@ -114,6 +117,10 @@ fun GameDetailScreen(
     val stats by remember(game.id) { viewModel.gameStats(game.id) }
         .collectAsState(initial = GameStatsRow(0L, 0L, null))
     val sessions by remember(game.id) { viewModel.sessionsFor(game.id) }
+        .collectAsState(initial = emptyList())
+    // v0.33：通过 gameId 软关联到这款游戏的实体藏品（只有从游戏库挑过才算关联）
+    val collectionViewModel: CollectionViewModel = viewModel()
+    val ownedCollection by remember(game.id) { collectionViewModel.itemsFor(game.id) }
         .collectAsState(initial = emptyList())
 
     // 累计口径（v0.18.3）：云平台官方总时长优先（PS 游戏统一按 PSN 同步时间），
@@ -192,6 +199,15 @@ fun GameDetailScreen(
                 if (showRecordGap) {
                     Spacer(Modifier.height(FinchSpace.sm))
                     RecordGapNote(recordValue = recordValue, recordGapMin = recordGapMin)
+                }
+
+                // ---- 实体收藏（v0.33）：有通过 gameId 关联的藏品时才出现 ----
+                if (ownedCollection.isNotEmpty()) {
+                    Spacer(Modifier.height(FinchSpace.md))
+                    CollectionOwnedCard(
+                        items = ownedCollection,
+                        onOpenCollection = onOpenCollection,
+                    )
                 }
 
                 // ---- PSN 奖杯 ----
