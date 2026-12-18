@@ -41,6 +41,17 @@ class CollectionViewerAssetsTest {
         assertTrue(jsText.contains("Finch3D"))
         assertTrue(jsText.contains("ns2") && jsText.contains(".glb"))
 
+        // PS4 / PS5 现成印刷模板（顶栏 LOGO + 书脊版式）也必须在 APK 里并由本地服务放行
+        for (name in listOf("/templates/ps5-front.png", "/templates/ps5-spine.png", "/templates/ps4-front.png", "/templates/ps4-spine.png")) {
+            val response = serveViewerAsset(context, "https", "finch.local", name)
+            assertEquals(200, response.statusCode)
+            assertEquals("image/png", response.mimeType)
+            val data = bytes(response)
+            assertTrue(name + " 应有模板图体积", data.size > 10_000)
+            assertEquals(0x89.toByte(), data[0])
+            assertEquals(0x50.toByte(), data[1])
+        }
+
         for (name in listOf("/models/ns1.glb", "/models/ns2.glb")) {
             val response = serveViewerAsset(context, "https", "finch.local", name)
             assertEquals(200, response.statusCode)

@@ -196,6 +196,7 @@ internal fun serveViewerAsset(context: Context, scheme: String?, host: String?, 
         clean.endsWith(".html") -> "text/html"
         clean.endsWith(".js") -> "application/javascript"
         clean.endsWith(".glb") -> "model/gltf-binary"
+        clean.endsWith(".png") -> "image/png"
         clean.endsWith(".css") -> "text/css"
         clean.endsWith(".json") -> "application/json"
         else -> return viewerEmptyResponse(404, "Not Found")
