@@ -59,7 +59,7 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
- * 实体收藏的 3D 模型视图（v0.34，参考 NSVault 的「详情页拖动翻看卡带」体验，用原生 Compose Canvas 重写）：
+ * 实体收藏的 3D 模型视图（v0.34，原生 Compose Canvas 透视渲染）：
  *
  * - NS1 / NS2：竖向卡带（宽 2.14 / 高 3.12 / 厚 0.33 的比例），正面是封面贴纸，背面是模压面板与金手指触点；
  *   NS1 深灰壳、NS2 红壳（对应两代卡带配色）。
@@ -292,7 +292,7 @@ internal data class V3(val x: Float, val y: Float, val z: Float)
 
 internal data class ModelDims(val w: Float, val h: Float, val d: Float, val corner: Float)
 
-/** 模型尺寸（厘米比例）：卡带参考 NSVault 2.14×3.12×0.33；PS 光盘盒按真实蓝光盒比例略放大 */
+/** 模型尺寸（厘米比例）：NS1 / NS2 卡带 2.14×3.12×0.33；PS4 / PS5 蓝光盒按真实光盘盒比例略放大 */
 internal fun modelDimensions(platform: CollectionPlatform): ModelDims = when (platform) {
     CollectionPlatform.NS1, CollectionPlatform.NS2 -> ModelDims(2.14f, 3.12f, 0.33f, 0.22f)
     CollectionPlatform.PS4, CollectionPlatform.PS5 -> ModelDims(2.02f, 2.56f, 0.20f, 0.055f)

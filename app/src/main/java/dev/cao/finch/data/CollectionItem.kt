@@ -28,7 +28,7 @@ enum class CollectionPlatform(val label: String) {
     }
 }
 
-/** 入手价币种（沿用 NSVault 的五种）；金额一律整数「分」存，不做汇率换算。 */
+/** 入手价币种（五种常用币种）；金额一律整数「分」存，不做汇率换算。 */
 enum class CollectionCurrency(val code: String, val symbol: String) {
     CNY("CNY", "¥"),
     HKD("HKD", "HK$"),
