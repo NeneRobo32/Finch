@@ -20,7 +20,7 @@ class Converters {
 }
 
 /** Room schema 版本（迁移与备份校验共用） */
-const val FINCH_DB_VERSION = 24
+const val FINCH_DB_VERSION = 25
 
 @Database(
     entities = [Game::class, PlaySession::class, PlaytimeSnapshot::class, ReleaseFollow::class, CollectionItem::class],
@@ -355,6 +355,15 @@ abstract class FinchDatabase : RoomDatabase() {
             }
         }
 
+        // v0.34（DB 25）：收藏表加「自动来自游戏库」与「用户删除后的隐藏墓碑」两列。
+        // 纯附加列、带 DEFAULT 0：v24 旧收藏升级后都按手动添加（autoImported=0）显示。
+        val MIGRATION_24_25 = object : Migration(24, 25) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE collection_items ADD COLUMN autoImported INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE collection_items ADD COLUMN dismissed INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
         // v0.26.1（DB 22）：删掉会话标签列。标签只用于「记录」页筛选与「总结」页的标签分布，
         // 两者都已移除，留着列只会让每次写入多带一个永远没人读的字段。
         // 重建表按 Room 生成的 schema 顺序排（tag 在 note 之前），数据原样搬过去。
@@ -391,6 +400,7 @@ abstract class FinchDatabase : RoomDatabase() {
             MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18,
             MIGRATION_18_19, MIGRATION_19_20, MIGRATION_20_21, MIGRATION_21_22, MIGRATION_22_23,
             MIGRATION_23_24,
+            MIGRATION_24_25,
         )
 
         fun build(context: Context): FinchDatabase =

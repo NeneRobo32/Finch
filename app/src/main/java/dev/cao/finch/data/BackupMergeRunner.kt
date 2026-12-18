@@ -54,7 +54,8 @@ object BackupMergeRunner {
                 gameCount = backup.games.size,
                 sessionCount = backup.sessions.size,
                 followCount = backup.follows.size,
-                collectionCount = backup.collection.size,
+                // 概览只数可见藏品（隐藏墓碑仅用于防自动同步重复加回，不打扰用户感知）
+                collectionCount = backup.collection.count { !it.dismissed },
                 sampleNames = backup.games.sortedByDescending { it.createdAt }.take(3).map { it.name },
             )
         } finally {
@@ -448,6 +449,9 @@ object BackupMergeRunner {
                 note = c.str("note"),
                 addedAt = c.long("addedAt") ?: System.currentTimeMillis(),
                 createdAt = c.long("createdAt") ?: System.currentTimeMillis(),
+                // v0.34 新列：旧备份（schema 24）没有这两列，缺省按手动添加 / 未隐藏处理
+                autoImported = c.int("autoImported") == 1,
+                dismissed = c.int("dismissed") == 1,
             )
         }
         out

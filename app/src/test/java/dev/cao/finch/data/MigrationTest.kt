@@ -5,6 +5,7 @@ import android.database.sqlite.SQLiteDatabase
 import androidx.room.Room
 import java.io.File
 import java.time.ZoneId
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.After
@@ -26,7 +27,7 @@ import org.robolectric.annotation.SQLiteMode
  * Room 挂全量 MIGRATION_* 打开（Room 自带 schema 校验，迁移 SQL 与实体不一致会抛
  * IllegalStateException —— v0.15.0 的启动闪退就是这么炸的）→ 断言样例数据保留、列值正确。
  *
- * 覆盖起始版本 7..23 逐版升到 FINCH_DB_VERSION=24。
+ * 覆盖起始版本 7..24 逐版升到 FINCH_DB_VERSION=25。
  * 1..6 无 schema JSON（schemas 从 7 起入库），无法起测，已在报告注明。
  */
 @RunWith(RobolectricTestRunner::class)
@@ -102,6 +103,58 @@ class MigrationTest {
 
     @Test
     fun `v23升级到当前_数据保留`() = checkFrom(23)
+
+    @Test
+    fun `v24升级到当前_数据保留`() = checkFrom(24)
+
+    // ---- 专项：24→25 收藏表加自动导入标记与隐藏墓碑（纯附加列，旧收藏默认手动、可见）----
+
+    @Test
+    fun `v24到25_收藏表新增自动标记与隐藏列_旧收藏保留`() {
+        createOldDb(24)
+        val room = openWithMigrations()
+        try {
+            runBlocking {
+                val dao = room.collectionDao()
+                val cols = mutableSetOf<String>()
+                db(room).query("PRAGMA table_info(`collection_items`)").use { c ->
+                    val nameIdx = c.getColumnIndex("name")
+                    while (c.moveToNext()) cols += c.getString(nameIdx)
+                }
+                assertTrue(cols.contains("autoImported"))
+                assertTrue(cols.contains("dismissed"))
+                // v24 的旧收藏行升级后：字段不丢，默认是手动添加（autoImported=false）且可见
+                val old = dao.byUid("seed-col-1")
+                assertNotNull(old)
+                assertEquals("旧收藏", old!!.title)
+                assertEquals(CollectionPlatform.PS5, old.platform)
+                assertEquals(29800L, old.priceMinor)
+                assertEquals(CollectionCurrency.HKD, old.currency)
+                assertEquals(false, old.autoImported)
+                assertEquals(false, old.dismissed)
+                // 新列可写：自动项 + 墓碑隐藏
+                val auto = CollectionItem(
+                    uid = "auto-1",
+                    title = "自动加入的游戏",
+                    platform = CollectionPlatform.NS1,
+                    gameId = 7L,
+                    paidUnrecorded = true,
+                    autoImported = true,
+                )
+                dao.insertAll(listOf(auto))
+                assertEquals(true, dao.byUid("auto-1")?.autoImported)
+                dao.hideByUid("auto-1")
+                assertEquals(true, dao.byUid("auto-1")?.dismissed)
+                // observeAll 只出未隐藏的（旧收藏在，隐藏的 auto-1 不在）
+                val visible = dao.observeAll().first().map { it.uid }
+                assertEquals(listOf("seed-col-1"), visible)
+                // 含墓碑的全量仍能看到隐藏项，自动同步据此不再重复添加
+                assertEquals(setOf("seed-col-1", "auto-1"), dao.allIncludingDismissed().map { it.uid }.toSet())
+            }
+        } finally {
+            room.close()
+        }
+    }
 
     // ---- 专项：23→24 新增收藏表（纯加表，不动既有四张表）----
 
@@ -331,8 +384,8 @@ class MigrationTest {
     }
 
     @Test
-    fun `新装库直接建v24_可正常读写`() {
-        // 无旧文件：Room 直接按实体建 v24（与迁移结果同构是 Room 校验口径统一的前提）
+    fun `新装库直接建v25_可正常读写`() {
+        // 无旧文件：Room 直接按实体建 v25（与迁移结果同构是 Room 校验口径统一的前提）
         val room = openWithMigrations()
         try {
             runBlocking {
@@ -346,6 +399,7 @@ class MigrationTest {
                 )
                 room.collectionDao().insert(item)
                 assertEquals(item, room.collectionDao().byUid("fresh-1"))
+                assertEquals(false, room.collectionDao().byUid("fresh-1")?.autoImported)
                 // 新装库直接可用（外键先建游戏）：会话能写能读
                 val gid = room.gameDao().insert(Game(name = "新装样例", platform = Platform.PC))
                 room.sessionDao().insert(
@@ -507,6 +561,16 @@ class MigrationTest {
                     "id" to 1L, "key" to "k1", "name" to "Sample Follow",
                     "source" to "bangumi", "notifyDays" to 3, "addedAt" to 1700000000000L,
                     "dateIso" to "2027-01-01",
+                )
+            )
+        }
+        if (tableExists(db, "collection_items")) {
+            insertRow(
+                db, "collection_items", mapOf(
+                    "uid" to "seed-col-1", "title" to "旧收藏", "platform" to "PS5",
+                    "priceMinor" to 29800L, "paidUnrecorded" to 0L, "currency" to "HKD",
+                    "acquiredDate" to "2026-12-01", "source" to "香港", "note" to "老备注",
+                    "addedAt" to 1700000000000L, "createdAt" to 1700000000000L,
                 )
             )
         }

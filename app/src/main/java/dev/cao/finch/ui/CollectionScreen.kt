@@ -41,6 +41,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -121,6 +122,9 @@ fun CollectionScreen(
     var editorOpen by rememberSaveable { mutableStateOf(false) }
     var editorUid by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingDeleteUid by rememberSaveable { mutableStateOf<String?>(null) }
+
+    // 打开收藏页时再补一次同步（主页的自动同步可能还没跑完，或游戏库刚变化）
+    LaunchedEffect(Unit) { viewModel.syncFromLibrary() }
 
     val selected = selectedUid?.let { uid -> items.firstOrNull { it.uid == uid } }
     val editing = editorUid?.let { uid -> items.firstOrNull { it.uid == uid } }
@@ -531,33 +535,14 @@ private fun CollectionDetail(
             ghost = true,
         )
         Spacer(Modifier.height(FinchSpace.sm))
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .height(260.dp)
-                .clip(FinchShapes.card)
-                .background(collectionPlatformColor(item.platform)),
-        ) {
-            GameCover(
-                url = item.coverUrl,
-                contentDescription = "${item.title} 封面",
-                modifier = Modifier.fillMaxSize(),
-                placeholder = {
-                    Icon(
-                        imageVector = collectionPlatformIcon(item.platform),
-                        contentDescription = null,
-                        tint = Color.White.copy(alpha = 0.9f),
-                        modifier = Modifier.size(56.dp),
-                    )
-                },
-            )
-        }
+        // v0.34：可旋转的 3D 实体模型（NS1/NS2 卡带、PS4/PS5 光盘盒），拖动看背面、双击回正
+        CollectionModelViewer(item = item, modifier = Modifier.fillMaxWidth())
         Spacer(Modifier.height(FinchSpace.lg))
         Row(verticalAlignment = Alignment.CenterVertically) {
             FinchBadge(text = item.platform.label)
             Spacer(Modifier.width(FinchSpace.sm))
             Text(
-                text = "实体版",
+                text = if (item.autoImported) "实体版 · 游戏库自动加入" else "实体版",
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -698,6 +683,8 @@ private fun CollectionEditorDialog(
                 note = note.trim().ifEmpty { null },
                 addedAt = initial?.addedAt ?: now,
                 createdAt = initial?.createdAt ?: now,
+                autoImported = initial?.autoImported ?: false,
+                dismissed = initial?.dismissed ?: false,
             )
         )
     }
@@ -737,26 +724,28 @@ private fun CollectionEditorDialog(
         ) {
             Column(Modifier.weight(1f)) {
                 Text(
-                    text = "从游戏库带出（可选）",
+                    text = if (initial?.autoImported == true) "来自游戏库（自动加入）" else "从游戏库带出（可选）",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
                 Text(
-                    text = if (linkedGameId != null && linkedName.isNotBlank()) {
-                        "已关联：$linkedName"
-                    } else {
-                        "也可以直接在下面手填"
+                    text = when {
+                        initial?.autoImported == true -> "已关联：${linkedName.ifBlank { title }}（标题可改，关联保留）"
+                        linkedGameId != null && linkedName.isNotBlank() -> "已关联：$linkedName"
+                        else -> "也可以直接在下面手填"
                     },
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            FinchButton(
-                text = "选择",
-                onClick = { pickerOpen = true },
-                variant = FinchButtonVariant.Glass,
-                compact = true,
-            )
+            if (initial?.autoImported != true) {
+                FinchButton(
+                    text = "选择",
+                    onClick = { pickerOpen = true },
+                    variant = FinchButtonVariant.Glass,
+                    compact = true,
+                )
+            }
         }
 
         Spacer(Modifier.height(FinchSpace.md))
@@ -767,7 +756,7 @@ private fun CollectionEditorDialog(
                 title = input
                 error = null
                 val linked = linkedGameId?.let { id -> games.firstOrNull { it.id == id } }
-                if (linked != null && linked.name != input.trim()) {
+                if (initial?.autoImported != true && linked != null && linked.name != input.trim()) {
                     linkedGameId = null
                     linkedName = ""
                 }
@@ -879,7 +868,7 @@ private fun CollectionEditorDialog(
         }
     }
 
-    if (pickerOpen) {
+    if (pickerOpen && initial?.autoImported != true) {
         CollectionGamePickerDialog(
             games = games,
             onPick = { game ->
@@ -1035,7 +1024,7 @@ private fun collectionPlatformIcon(platform: CollectionPlatform): ImageVector = 
     CollectionPlatform.PS4, CollectionPlatform.PS5 -> Icons.Filled.Album
 }
 
-private fun collectionPlatformColor(platform: CollectionPlatform): Color = when (platform) {
+internal fun collectionPlatformColor(platform: CollectionPlatform): Color = when (platform) {
     CollectionPlatform.NS1 -> Color(0xFFD64545)
     CollectionPlatform.NS2 -> Color(0xFF8E244D)
     CollectionPlatform.PS4 -> Color(0xFF2D6CDF)

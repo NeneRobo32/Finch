@@ -1,6 +1,7 @@
 package dev.cao.finch.data
 
 import androidx.room.Dao
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.Insert
 import androidx.room.PrimaryKey
@@ -64,6 +65,13 @@ data class CollectionItem(
     /** 添加时间（排序用；编辑不变） */
     val addedAt: Long = System.currentTimeMillis(),
     val createdAt: Long = System.currentTimeMillis(),
+    /** v0.34：由「游戏库自动加入」生成（手动添加为 false）。编辑不会改掉来源标记 */
+    @ColumnInfo(defaultValue = "0") val autoImported: Boolean = false,
+    /**
+     * v0.34：用户删掉了这条「自动加入」的藏品时只隐藏不物删（墓碑）。
+     * 自动同步看到同游戏同平台的隐藏记录就不会再把它加回来；手动藏品删除走真删。
+     */
+    @ColumnInfo(defaultValue = "0") val dismissed: Boolean = false,
 )
 
 @Dao
@@ -77,18 +85,26 @@ interface CollectionDao {
     @Query("DELETE FROM collection_items WHERE uid = :uid")
     suspend fun deleteByUid(uid: String)
 
-    @Query("SELECT * FROM collection_items ORDER BY addedAt DESC, uid ASC")
+    /** 隐藏一条自动加入的收藏（保留墓碑，防自动同步再次加回） */
+    @Query("UPDATE collection_items SET dismissed = 1 WHERE uid = :uid")
+    suspend fun hideByUid(uid: String)
+
+    @Insert
+    suspend fun insertAll(items: List<CollectionItem>)
+
+    /** 陈列架只显示未隐藏的 */
+    @Query("SELECT * FROM collection_items WHERE dismissed = 0 ORDER BY addedAt DESC, uid ASC")
     fun observeAll(): Flow<List<CollectionItem>>
 
     @Query("SELECT * FROM collection_items WHERE uid = :uid LIMIT 1")
     suspend fun byUid(uid: String): CollectionItem?
 
-    @Query("SELECT * FROM collection_items WHERE gameId = :gameId ORDER BY addedAt DESC, uid ASC")
+    @Query("SELECT * FROM collection_items WHERE gameId = :gameId AND dismissed = 0 ORDER BY addedAt DESC, uid ASC")
     fun observeByGame(gameId: Long): Flow<List<CollectionItem>>
 
-    /** 合并恢复用：全量（只读备份时也用它） */
+    /** 自动同步 / 备份合并用：全量（含隐藏墓碑） */
     @Query("SELECT * FROM collection_items ORDER BY addedAt DESC, uid ASC")
-    suspend fun all(): List<CollectionItem>
+    suspend fun allIncludingDismissed(): List<CollectionItem>
 
     @Query("SELECT COUNT(*) FROM collection_items")
     suspend fun countAll(): Int

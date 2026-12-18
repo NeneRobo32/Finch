@@ -60,6 +60,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.cao.finch.data.Game
 import dev.cao.finch.data.GameRepository
 import dev.cao.finch.data.TopGameRow
@@ -136,6 +137,11 @@ fun HomeScreen(
 ) {
     val context = LocalContext.current
     val games by viewModel.games.collectAsState()
+    // v0.34：游戏库带主机平台的条目自动进收藏（挂了页面数据源就同步，互斥且幂等）
+    val collectionViewModel: CollectionViewModel = viewModel()
+    LaunchedEffect(games) {
+        if (games.isNotEmpty()) collectionViewModel.syncFromLibrary()
+    }
     val lastPlayedMap by viewModel.lastPlayedMap.collectAsState()
     val totalsMap by viewModel.totalsMap.collectAsState()
     // 累计口径（v0.18.3）：有云平台官方累计的游戏（PS→PSN、PC→Steam）用官方值，

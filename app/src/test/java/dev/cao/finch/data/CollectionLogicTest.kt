@@ -3,6 +3,7 @@ package dev.cao.finch.data
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -237,5 +238,134 @@ class CollectionLogicTest {
         // DB 24 起的备份必须带收藏表
         assertEquals(listOf("collection_items"), BackupManager.missingCoreTables(old, 24))
         assertEquals(emptyList<String>(), BackupManager.missingCoreTables(full, 24))
+    }
+
+    // ---- v0.34：根据游戏库自动加入收藏 ----
+
+    private fun game(
+        id: Long,
+        name: String = "Game $id",
+        platform: Platform = Platform.SWITCH,
+        platformsCsv: String? = null,
+        coverUrl: String? = "https://example.test/cover-$id.jpg",
+        psnTitleId: String? = null,
+    ) = Game(
+        id = id,
+        name = name,
+        platform = platform,
+        platformsCsv = platformsCsv,
+        coverUrl = coverUrl,
+        psnTitleId = psnTitleId,
+    )
+
+    @Test
+    fun `自动导入_平台映射_NS默认NS1_PS按PPSA识别PS5`() {
+        assertEquals(listOf(CollectionPlatform.NS1), autoCollectionPlatforms(game(1, platform = Platform.SWITCH)))
+        assertEquals(
+            listOf(CollectionPlatform.PS5),
+            autoCollectionPlatforms(game(2, platform = Platform.PS, psnTitleId = "PPSA01234_00")),
+        )
+        assertEquals(
+            listOf(CollectionPlatform.PS4),
+            autoCollectionPlatforms(game(3, platform = Platform.PS, psnTitleId = "CUSA01399_00")),
+        )
+        assertEquals(
+            listOf(CollectionPlatform.PS4),
+            autoCollectionPlatforms(game(4, platform = Platform.PS)),
+        )
+        assertTrue(autoCollectionPlatforms(game(5, platform = Platform.PC)).isEmpty())
+        assertEquals(
+            listOf(CollectionPlatform.NS1),
+            autoCollectionPlatforms(game(6, platform = Platform.PC, platformsCsv = "PC,SWITCH")),
+        )
+        assertEquals(
+            listOf(CollectionPlatform.NS1, CollectionPlatform.PS5),
+            autoCollectionPlatforms(game(7, platform = Platform.PS, platformsCsv = "SWITCH,PS", psnTitleId = "ppsa99999_00")),
+        )
+        // 历史 Multi 当作同时支持 Switch 与 PS；无 PSN 标题默认 PS4
+        assertEquals(
+            listOf(CollectionPlatform.NS1, CollectionPlatform.PS4),
+            autoCollectionPlatforms(game(8, platform = Platform.Multi)),
+        )
+    }
+
+    @Test
+    fun `自动导入_按游戏库生成默认实体藏品`() {
+        val games = listOf(
+            game(2, name = "Braid", platform = Platform.SWITCH, coverUrl = "cover-braid"),
+            game(1, name = "Celeste", platform = Platform.PS, coverUrl = "cover-celeste", psnTitleId = "PPSA00001_00"),
+            game(3, name = "Steam-only", platform = Platform.PC, coverUrl = "cover-pc"),
+        )
+        val plan = planAutoImport(games, emptyList(), now = 1_000_000L)
+        assertEquals(2, plan.size)
+        // 按游戏名排序，添加时间依次递减（列表按添加时间倒序时与字母序一致）
+        val braid = plan[0]
+        assertEquals("Braid", braid.title)
+        assertEquals(CollectionPlatform.NS1, braid.platform)
+        assertEquals(2L, braid.gameId)
+        assertEquals("cover-braid", braid.coverUrl)
+        assertEquals(1_000_000L, braid.addedAt)
+        val celeste = plan[1]
+        assertEquals("Celeste", celeste.title)
+        assertEquals(CollectionPlatform.PS5, celeste.platform)
+        assertEquals(1L, celeste.gameId)
+        assertEquals(999_999L, celeste.addedAt)
+        // 默认字段：实体、价格未记录、自动标记、未隐藏、CNY
+        for (item in plan) {
+            assertTrue(item.autoImported)
+            assertTrue(!item.dismissed)
+            assertTrue(item.paidUnrecorded)
+            assertEquals(0L, item.priceMinor)
+            assertEquals(CollectionCurrency.CNY, item.currency)
+            assertEquals(null, item.acquiredDate)
+            assertEquals(null, item.source)
+            assertEquals(null, item.note)
+        }
+        assertEquals(2, plan.map { it.uid }.toSet().size)
+    }
+
+    @Test
+    fun `自动导入_同游戏同家族已有记录或隐藏墓碑都跳过_其他家族照补`() {
+        val games = listOf(
+            game(1, name = "Multi Game", platform = Platform.PS, platformsCsv = "SWITCH,PS", psnTitleId = "PPSA00001_00"),
+            game(2, name = "改过平台的游戏", platform = Platform.Multi),
+        )
+        val existing = listOf(
+            // 游戏1：PS 家族的自动项被用户删掉了（隐藏墓碑）→ 不再补 PS；NS 还没记录 → 补 NS1
+            item("old-ps", platform = CollectionPlatform.PS5).copy(gameId = 1L, autoImported = true, dismissed = true),
+            // 游戏2：自动项被用户从 NS1 改成 NS2（同属 NS 家族）+ 手动加的 PS4 → 两边都不再补
+            item("edited-ns", platform = CollectionPlatform.NS2).copy(gameId = 2L, autoImported = true),
+            item("manual-ps", platform = CollectionPlatform.PS4).copy(gameId = 2L, autoImported = false),
+        )
+        val plan = planAutoImport(games, existing, now = 5_000L)
+        assertEquals(1, plan.size)
+        assertEquals(1L, plan[0].gameId)
+        assertEquals(CollectionPlatform.NS1, plan[0].platform)
+    }
+
+    @Test
+    fun `自动导入_同款多平台各生成一条_再次执行幂等`() {
+        val games = listOf(
+            game(1, name = "Both", platform = Platform.PS, platformsCsv = "SWITCH,PS", psnTitleId = "PPSA00001_00"),
+        )
+        val first = planAutoImport(games, emptyList(), now = 10_000L)
+        assertEquals(
+            listOf(CollectionPlatform.NS1, CollectionPlatform.PS5),
+            first.map { it.platform },
+        )
+        assertTrue(first.all { it.gameId == 1L && it.autoImported })
+        // 把刚生成的条目当作已有，再算一次应为空（幂等）
+        assertTrue(planAutoImport(games, first, now = 20_000L).isEmpty())
+        // 手动把其中一条改成隐藏墓碑再算也不会补回
+        val withTombstone = first.map { if (it.platform == CollectionPlatform.NS1) it.copy(dismissed = true) else it }
+        assertTrue(planAutoImport(games, withTombstone, now = 30_000L).isEmpty())
+    }
+
+    @Test
+    fun `合并_自动标记与隐藏墓碑随整条处理`() {
+        val local = item("auto", platform = CollectionPlatform.NS1).copy(autoImported = true, dismissed = false)
+        val incoming = item("auto", platform = CollectionPlatform.NS1).copy(autoImported = true, dismissed = true)
+        assertEquals(false, mergeCollectionItem(local, incoming, RestoreMode.KEEP_EDIT).dismissed)
+        assertTrue(mergeCollectionItem(local, incoming, RestoreMode.OVERWRITE_MATCHED).dismissed)
     }
 }

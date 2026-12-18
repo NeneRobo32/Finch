@@ -3,6 +3,7 @@ package dev.cao.finch.data
 import java.text.Collator
 import java.time.LocalDate
 import java.util.Locale
+import java.util.UUID
 
 /** 收藏排序：添加时间 / 入手价（按币种分组后比大小）/ 购买日期 / 名称 */
 enum class CollectionSortMode(val label: String) {
@@ -121,4 +122,84 @@ internal fun filterAndSortCollection(
         CollectionSortMode.NAME ->
             filtered.sortedWith(byName.thenByDescending { it.addedAt }.thenBy { it.uid })
     }
+}
+
+// ---------------------------------------------------------------- 游戏库自动加入（v0.34）
+
+/** NS1 / NS2 同属 Switch 实体家族，PS4 / PS5 同属 PS 家族；自动导入按「游戏 + 家族」去重。 */
+internal fun CollectionPlatform.familyKey(): String = when (this) {
+    CollectionPlatform.NS1, CollectionPlatform.NS2 -> "NS"
+    CollectionPlatform.PS4, CollectionPlatform.PS5 -> "PS"
+}
+
+/**
+ * 游戏库条目 → 应自动加入收藏的实体平台（纯函数）：
+ * - 带 SWITCH 平台（或历史 Multi）：默认 NS1 —— 游戏库没有 NS1 / NS2 细分，用户可在藏品里改
+ * - 带 PS 平台（或历史 Multi）：PSN titleId 以 PPSA 开头判定为 PS5，其余默认 PS4
+ * - 只有 PC 的不生成（收藏只收 NS1 / NS2 / PS4 / PS5 实体）
+ */
+internal fun autoCollectionPlatforms(game: Game): List<CollectionPlatform> {
+    val ps = game.platformSet()
+    val multi = Platform.Multi in ps
+    val hasSwitch = multi || Platform.SWITCH in ps
+    val hasPs = multi || Platform.PS in ps
+    return buildList {
+        if (hasSwitch) add(CollectionPlatform.NS1)
+        if (hasPs) {
+            val isPs5 = game.psnTitleId?.trim()?.uppercase(Locale.ROOT)?.startsWith("PPSA") == true
+            add(if (isPs5) CollectionPlatform.PS5 else CollectionPlatform.PS4)
+        }
+    }
+}
+
+/**
+ * 自动加入收藏的完整计划（纯函数，单测直接锁口径）：
+ * - 遍历游戏库里带主机平台的游戏，按「游戏 + 平台家族」补一条默认实体藏品：
+ *   标题 / 封面 / gameId 取自游戏库，价格未记录，自动标记 autoImported = true；
+ * - 已有任何同游戏同家族的记录（包括被用户隐藏的墓碑 dismissed = true、手动关联的）就跳过：
+ *   所以用户改过平台、删过的条目不会被再加回来，也不会和已有重复；
+ * - 一款游戏同时有 SWITCH 与 PS 平台会各补一条（NS 一条、PS 一条）。
+ * 结果按游戏名排序；addedAt 依次递减，列表按添加时间倒序时与游戏库字母序一致。
+ */
+internal fun planAutoImport(
+    games: List<Game>,
+    existing: List<CollectionItem>,
+    now: Long,
+): List<CollectionItem> {
+    val known = HashSet<String>()
+    for (item in existing) {
+        val gid = item.gameId ?: continue
+        known += "$gid|${item.platform.familyKey()}"
+    }
+    val ordered = games.sortedWith(
+        compareBy<Game, String>(String.CASE_INSENSITIVE_ORDER) { it.name }.thenBy { it.id }
+    )
+    val out = ArrayList<CollectionItem>()
+    for ((index, game) in ordered.withIndex()) {
+        val title = game.name.trim()
+        if (title.isEmpty()) continue
+        for (platform in autoCollectionPlatforms(game)) {
+            val key = "${game.id}|${platform.familyKey()}"
+            if (!known.add(key)) continue
+            val stamp = now - index
+            out += CollectionItem(
+                uid = UUID.randomUUID().toString(),
+                title = title,
+                platform = platform,
+                gameId = game.id,
+                coverUrl = game.coverUrl,
+                priceMinor = 0L,
+                paidUnrecorded = true,
+                currency = CollectionCurrency.CNY,
+                acquiredDate = null,
+                source = null,
+                note = null,
+                addedAt = stamp,
+                createdAt = stamp,
+                autoImported = true,
+                dismissed = false,
+            )
+        }
+    }
+    return out
 }
