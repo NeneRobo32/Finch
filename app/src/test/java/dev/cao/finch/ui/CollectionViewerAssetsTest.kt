@@ -10,7 +10,7 @@ import org.robolectric.annotation.Config
 
 /**
  * v0.35 本地 3D 查看器资源策略：
- * - 只允许 https://finch.local/ 下的页面、three.js 脚本与两个 GLB 卡带模型；
+ * - 只允许 https://appassets.androidplatform.net/ 下的页面、three.js 脚本与两个 GLB 卡带模型；
  * - 其他协议/主机 403，路径穿越/未知文件/未放行后缀 404；
  * - 打包进 APK 的 GLB 确实是有效模型文件（glTF 头 + 足够体积）。
  */
@@ -25,14 +25,14 @@ class CollectionViewerAssetsTest {
 
     @Test
     fun `放行本地查看器的页面脚本与两个卡带模型`() {
-        val index = serveViewerAsset(context, "https", "finch.local", "/index.html")
+        val index = serveViewerAsset(context, "https", "appassets.androidplatform.net", "/index.html")
         assertEquals(200, index.statusCode)
         assertEquals("text/html", index.mimeType)
         val html = String(bytes(index), Charsets.UTF_8)
         assertTrue(html.contains("finch3d.js"))
         assertTrue(html.contains("stage"))
 
-        val script = serveViewerAsset(context, "https", "finch.local", "/finch3d.js")
+        val script = serveViewerAsset(context, "https", "appassets.androidplatform.net", "/finch3d.js")
         assertEquals(200, script.statusCode)
         assertEquals("application/javascript", script.mimeType)
         val js = bytes(script)
@@ -43,7 +43,7 @@ class CollectionViewerAssetsTest {
 
         // PS4 / PS5 现成印刷模板（顶栏 LOGO + 书脊版式）也必须在 APK 里并由本地服务放行
         for (name in listOf("/templates/ps5-front.png", "/templates/ps5-spine.png", "/templates/ps4-front.png", "/templates/ps4-spine.png")) {
-            val response = serveViewerAsset(context, "https", "finch.local", name)
+            val response = serveViewerAsset(context, "https", "appassets.androidplatform.net", name)
             assertEquals(200, response.statusCode)
             assertEquals("image/png", response.mimeType)
             val data = bytes(response)
@@ -53,7 +53,7 @@ class CollectionViewerAssetsTest {
         }
 
         for (name in listOf("/models/ns1.glb", "/models/ns2.glb")) {
-            val response = serveViewerAsset(context, "https", "finch.local", name)
+            val response = serveViewerAsset(context, "https", "appassets.androidplatform.net", name)
             assertEquals(200, response.statusCode)
             assertEquals("model/gltf-binary", response.mimeType)
             val data = bytes(response)
@@ -68,28 +68,28 @@ class CollectionViewerAssetsTest {
         val token = ViewerCoverStore.put(jpeg)
         assertTrue(token.matches(Regex("[0-9a-f]{16}")))
 
-        val ok = serveViewerAsset(context, "https", "finch.local", "/cover/$token.jpg")
+        val ok = serveViewerAsset(context, "https", "appassets.androidplatform.net", "/cover/$token.jpg")
         assertEquals(200, ok.statusCode)
         assertEquals("image/jpeg", ok.mimeType)
         assertTrue(jpeg.contentEquals(bytes(ok)))
 
         // 不存在的 token、非十六进制 token、路径穿越一律 404
-        assertEquals(404, serveViewerAsset(context, "https", "finch.local", "/cover/0000000000000000.jpg").statusCode)
-        assertEquals(404, serveViewerAsset(context, "https", "finch.local", "/cover/../../x.jpg").statusCode)
-        assertEquals(404, serveViewerAsset(context, "https", "finch.local", "/cover/ABCDEF0123456789.jpg").statusCode)
-        assertEquals(404, serveViewerAsset(context, "https", "finch.local", "/cover/$token.png").statusCode)
+        assertEquals(404, serveViewerAsset(context, "https", "appassets.androidplatform.net", "/cover/0000000000000000.jpg").statusCode)
+        assertEquals(404, serveViewerAsset(context, "https", "appassets.androidplatform.net", "/cover/../../x.jpg").statusCode)
+        assertEquals(404, serveViewerAsset(context, "https", "appassets.androidplatform.net", "/cover/ABCDEF0123456789.jpg").statusCode)
+        assertEquals(404, serveViewerAsset(context, "https", "appassets.androidplatform.net", "/cover/$token.png").statusCode)
     }
 
     @Test
     fun `拒绝其他协议主机路径穿越与未知文件`() {
-        assertEquals(403, serveViewerAsset(context, "http", "finch.local", "/index.html").statusCode)
+        assertEquals(403, serveViewerAsset(context, "http", "appassets.androidplatform.net", "/index.html").statusCode)
         assertEquals(403, serveViewerAsset(context, "https", "evil.example", "/index.html").statusCode)
-        assertEquals(403, serveViewerAsset(context, null, "finch.local", "/index.html").statusCode)
-        assertEquals(404, serveViewerAsset(context, "https", "finch.local", "/../AndroidManifest.xml").statusCode)
-        assertEquals(404, serveViewerAsset(context, "https", "finch.local", "/models/../../x.glb").statusCode)
-        assertEquals(404, serveViewerAsset(context, "https", "finch.local", "/THIRD_PARTY_NOTICES.txt").statusCode)
-        assertEquals(404, serveViewerAsset(context, "https", "finch.local", "/nope.js").statusCode)
-        assertEquals(404, serveViewerAsset(context, "https", "finch.local", "/").statusCode)
-        assertEquals(404, serveViewerAsset(context, "https", "finch.local", null).statusCode)
+        assertEquals(403, serveViewerAsset(context, null, "appassets.androidplatform.net", "/index.html").statusCode)
+        assertEquals(404, serveViewerAsset(context, "https", "appassets.androidplatform.net", "/../AndroidManifest.xml").statusCode)
+        assertEquals(404, serveViewerAsset(context, "https", "appassets.androidplatform.net", "/models/../../x.glb").statusCode)
+        assertEquals(404, serveViewerAsset(context, "https", "appassets.androidplatform.net", "/THIRD_PARTY_NOTICES.txt").statusCode)
+        assertEquals(404, serveViewerAsset(context, "https", "appassets.androidplatform.net", "/nope.js").statusCode)
+        assertEquals(404, serveViewerAsset(context, "https", "appassets.androidplatform.net", "/").statusCode)
+        assertEquals(404, serveViewerAsset(context, "https", "appassets.androidplatform.net", null).statusCode)
     }
 }

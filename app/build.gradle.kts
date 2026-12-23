@@ -39,8 +39,8 @@ android {
         applicationId = "dev.cao.finch"
         minSdk = 26
         targetSdk = 36
-        versionCode = 121
-        versionName = "0.36.0"
+        versionCode = 122
+        versionName = "0.36.1"
     }
 
     signingConfigs {

@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.36.1 (2026-12-23)
+
+### 修「收藏 3D 还是一块空白」：WebView 改不透明画布，主文档直载
+
+- **主文档不再走主框架拦截**：`index.html` 直接从 assets 读出用 `loadDataWithBaseURL` 载入（基底 `https://appassets.androidplatform.net/`，WebView 本地资源拦截的常规保留域名），脚本 / 模型 / 模板 / 封面继续由 `shouldInterceptRequest` 从 APK 本地提供并补上 CORS 头；避开个别系统上 `.local` 主机名与主框架拦截不生效导致的整页空白。
+- **不再用透明 WebView + 透明画布**：WebView 背景与 WebGL 画布都改成不透明（`alpha: false`），页面底色（跟随当前主题 `surface`）与平台色径向光晕直接画进 WebGL 场景；圆角改由 WebView 自身的 outline 裁切。修掉部分机型把透明 WebView / 透明画布合成成空白的问题。
+- **就绪信号与超时**：viewer 初始化完成后把 `document.title` 设为 `finch3d-ready`，Kotlin 侧通过 `onReceivedTitle` 收到后再推送展品，`onPageFinished` 再兜底查询一次 `window.Finch3D`；5 秒仍未就绪时在画面上显示「3D 预览加载失败，点此重试」，不再只是空白一块（Compose 侧也有加载 / 重试提示兜底）。
+- **其他**：资源响应补 `Access-Control-Allow-Origin`；WebView 控制台消息写入 logcat（tag `Finch3D`）；资源白名单用例改用新的本地域名，继续校验封面短地址、无效 token 与路径穿越。
+- versionCode 122 / versionName 0.36.1。
+
 ## 0.36.0 (2026-12-23)
 
 ### 收藏 3D 模型重做：卡带与蓝光盒按实物质感渲染，修掉打开空白
