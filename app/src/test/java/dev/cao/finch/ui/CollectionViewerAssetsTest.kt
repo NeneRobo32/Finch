@@ -39,7 +39,7 @@ class CollectionViewerAssetsTest {
         assertTrue("查看器脚本应打包含 three.js 与业务逻辑", js.size > 500_000)
         val jsText = String(js, Charsets.ISO_8859_1)
         assertTrue(jsText.contains("Finch3D"))
-        assertTrue(jsText.contains("ns2") && jsText.contains(".glb"))
+        assertTrue(jsText.contains("models/ns1.glb") && jsText.contains("models/ns2.glb"))
 
         // PS4 / PS5 现成印刷模板（顶栏 LOGO + 书脊版式）也必须在 APK 里并由本地服务放行
         for (name in listOf("/templates/ps5-front.png", "/templates/ps5-spine.png", "/templates/ps4-front.png", "/templates/ps4-spine.png")) {
@@ -60,6 +60,24 @@ class CollectionViewerAssetsTest {
             assertTrue(name + " 应有模型体积", data.size > 4_000_000)
             assertEquals("glTF", String(data, 0, 4, Charsets.US_ASCII))
         }
+    }
+
+    @Test
+    fun `封面走本地短地址提供且只认十六进制 token`() {
+        val jpeg = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte(), 1, 2, 3, 4)
+        val token = ViewerCoverStore.put(jpeg)
+        assertTrue(token.matches(Regex("[0-9a-f]{16}")))
+
+        val ok = serveViewerAsset(context, "https", "finch.local", "/cover/$token.jpg")
+        assertEquals(200, ok.statusCode)
+        assertEquals("image/jpeg", ok.mimeType)
+        assertTrue(jpeg.contentEquals(bytes(ok)))
+
+        // 不存在的 token、非十六进制 token、路径穿越一律 404
+        assertEquals(404, serveViewerAsset(context, "https", "finch.local", "/cover/0000000000000000.jpg").statusCode)
+        assertEquals(404, serveViewerAsset(context, "https", "finch.local", "/cover/../../x.jpg").statusCode)
+        assertEquals(404, serveViewerAsset(context, "https", "finch.local", "/cover/ABCDEF0123456789.jpg").statusCode)
+        assertEquals(404, serveViewerAsset(context, "https", "finch.local", "/cover/$token.png").statusCode)
     }
 
     @Test
