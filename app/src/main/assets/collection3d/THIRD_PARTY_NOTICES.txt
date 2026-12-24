@@ -26,8 +26,9 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
-2) models/ns1.glb, models/ns2.glb - MIT License
-   Pre-built 3D cartridge meshes (geometry and materials) used for NS1 / NS2 collectibles.
+2) models/ns1-data.js, models/ns2-data.js - MIT License
+   Pre-built 3D cartridge meshes (geometry and materials) for NS1 / NS2 collectibles
+   (base64-packed GLB data loaded via local script tags).
    Copyright (c) 2026 GuLu-Mi
 
 MIT License

@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.36.2 (2026-12-24)
+
+### 彻底离线化收藏 3D 页面：不再有任何 http 请求，修掉「网页无法打开」
+
+- **查看器页面改加载 `file:///android_asset/collection3d/index.html`**：页面直接从 APK assets 打开，不经过任何 http(s) 地址、DNS 或 `shouldInterceptRequest`，根上消除网络加载失败跳出的「网页无法打开」。仅允许 WebView 读取 `android_asset` 本地脚本资源，`shouldOverrideUrlLoading` 只放行 `file` / `data` / `javascript` 本地导航，其它 http(s) 链接一律不跳。
+- **GLB 与模板改用 `<script>` 数据脚本加载，不再走 fetch / XHR**：`models/ns1-data.js`、`models/ns2-data.js` 用经典 `<script>` 注入后在内存解码成 ArrayBuffer，交给 `GLTFLoader.parse`；模板放在 `templates/data.js` 里以 `data:image/png;base64` 形式读进 `Image`（data URL 图不污染 canvas，可直接作为 WebGL `CanvasTexture`）。不走 `fetch(file://)`（会被 CORS 拦截），也不依赖资源拦截器；原样 `.glb` 不再重复打进包。
+- **封面恢复 JPEG data URL 直传**：缩到 800px 后转 JPEG（约百 KB 级，远低于脚本执行通道上限），data URL 同样不污染画布。
+- **保留 0.36.1 的不透明画布、就绪信号与超时重试**：WebView 与 WebGL 画布不透明；`document.title` + `onPageFinished` 双就绪信号；5 秒未就绪给重试入口。文档与第三方声明中的数据脚本文件名同步更新。
+- **测试**：查看器资源用例改为直接校验打包 assets（本地入口、脚本引用、`data.js` 内模板、GLB 数据头为 `glTF`、无重复原始 GLB）；全量 307 项通过。
+- versionCode 123 / versionName 0.36.2。
+
 ## 0.36.1 (2026-12-23)
 
 ### 修「收藏 3D 还是一块空白」：WebView 改不透明画布，主文档直载

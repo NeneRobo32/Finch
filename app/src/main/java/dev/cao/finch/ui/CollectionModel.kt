@@ -2,14 +2,13 @@ package dev.cao.finch.ui
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.util.Base64
 import android.util.Log
-import android.util.LruCache
 import android.view.View
 import android.webkit.ConsoleMessage
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
-import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -37,7 +36,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
@@ -57,38 +55,40 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
-import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
-import java.security.MessageDigest
 import java.util.Locale
 
+/** APK 内置查看器入口：file:///android_asset 本地页面，浏览器/WebView 不发起任何网络请求。 */
+internal const val VIEWER_LOCAL_ENTRY_URL = "file:///android_asset/collection3d/index.html"
+
 /**
- * 实体收藏的 3D 视图（WebGL2 / three.js 渲染，本地 WebView 承载）：
+ * 实体收藏的 3D 视图（three.js WebGL 渲染，本地 WebView 承载）：
  *
- * - NS1 / NS2：预构建 GLB 卡带网格与材质（圆角壳体、背面模压铭牌、金手指、倒角），
- *   前面贴纸由封面图实时裁切生成、按印刷面不受灯光影响；NS2 红壳 / NS1 深灰壳由模型自带材质决定。
- * - PS4 / PS5：分层蓝光盒——半透明蓝塑料外壳（圆角、清漆高光与环境反射）、内嵌纸封套、
- *   表面高光塑料膜与侧边开合缝；PS5 是白色顶栏黑字 + 黑色书脊；PS4 是蓝色顶栏白字 + 蓝色书脊。
- * - 单指左右拖动旋转（可转到背面）、上下拖动俯仰，双击回正；主文档用 loadDataWithBaseURL 直接载入，
- *   脚本 / 模型 / 模板 / 封面通过 shouldInterceptRequest 以本地 https 域名提供，不联网；不使用 addJavascriptInterface。
- * - WebGL 画布不透明（alpha:false），底色与平台光晕画进场景；透明 WebView/画布在部分机型上会被合成为空白。
- * - 封面不经过 evaluateJavascript 传大段 base64：压缩后的 JPEG 放在进程内短期缓存，
- *   由本地拦截按 https://appassets.androidplatform.net/cover/<token>.jpg 提供，避免大脚本注入失败或卡死。
+ * - 页面直接加载 `file:///android_asset/collection3d/index.html`，不经过任何 http(s) 主机或拦截器：
+ *   不会出现 DNS 失败导致的「网页无法打开」。允许 WebView 读取 android_asset 里的本地资源
+ *   （`allowFileAccess = true`，禁 content://），JS 由 `<script>` 标签加载。
+ * - 模型与模板也由 `<script>` 数据文件（base64）在本地读取后解析：不走 fetch(file://)（会被 CORS 拒绝），
+ *   也不用 fetch 模型接口；封面仍压缩为 JPEG 后通过 `evaluateJavascript` 传 data URL 给 `Finch3D.show`。
+ * - NS1 / NS2：GLB 卡带网格（圆角壳体、模压铭牌、金手指），贴纸为无光照材质保持印刷原色，壳体半哑光。
+ * - PS4 / PS5：分层蓝光盒——蓝色塑料外壳、内嵌纸封套、高光塑料膜、开合缝与卡扣；顶栏/书脊用现成模板。
+ * - WebGL 画布与 WebView 都不透明（`alpha:false`），底色与平台光晕画在场景里，圆角由 WebView outline 裁切。
  */
 @Composable
 internal fun CollectionModelViewer(
     item: CollectionItem,
     modifier: Modifier = Modifier,
 ) {
-    val coverToken by rememberModelCoverToken(item.coverUrl)
+    val cover by rememberModelCover(item.coverUrl)
+    val coverDataUrl by produceState<String?>(initialValue = null, key1 = cover) {
+        value = cover?.let { bmp -> withContext(Dispatchers.Default) { bitmapToJpegDataUrl(bmp) } }
+    }
     val isCase = item.platform == CollectionPlatform.PS4 || item.platform == CollectionPlatform.PS5
-    // 画布不透明：背景色与平台色径向光晕传进 viewer，由场景自己画
     val bgColor = MaterialTheme.colorScheme.surface
     val tintColor = collectionPlatformColor(item.platform)
     val bgArgb = bgColor.toArgb()
     val bgHex = remember(bgColor) { colorToHex(bgColor) }
     val tintHex = remember(tintColor) { colorToHex(tintColor) }
-    // WebView 渲染进程被系统回收（OOM 等）时换一个 epoch 重建，而不是留下一块空白
+
     var epoch by remember(item.uid) { mutableIntStateOf(0) }
     var jsReady by remember(item.uid, epoch) { mutableStateOf(false) }
     var loadTimedOut by remember(item.uid, epoch) { mutableStateOf(false) }
@@ -109,8 +109,8 @@ internal fun CollectionModelViewer(
         }
     }
 
-    // 页面脚本就绪 / 封面就绪后把当前展品推给 viewer（就绪信号来自 document.title 与 onPageFinished 兜底）
-    val sendKey = "${item.platform.name}|${item.title}|${coverToken ?: "none"}|$bgHex|$tintHex"
+    val coverKey = coverDataUrl?.let { "${it.length}:${it.hashCode()}" } ?: "none"
+    val sendKey = "${item.platform.name}|${item.title}|$coverKey|$bgHex|$tintHex"
     LaunchedEffect(jsReady, sendKey, epoch) {
         if (!jsReady || sendKey == lastSentKey) return@LaunchedEffect
         val web = webRef.value ?: return@LaunchedEffect
@@ -118,7 +118,7 @@ internal fun CollectionModelViewer(
         val payload = JSONObject()
             .put("platform", item.platform.name)
             .put("title", item.title)
-            .put("cover", coverToken?.let { "$VIEWER_ORIGIN/cover/$it.jpg" } ?: JSONObject.NULL)
+            .put("cover", coverDataUrl ?: JSONObject.NULL)
             .put("bg", bgHex)
             .put("tint", tintHex)
         web.evaluateJavascript("window.Finch3D && window.Finch3D.show($payload);", null)
@@ -141,28 +141,12 @@ internal fun CollectionModelViewer(
                 .semantics { contentDescription = description },
             contentAlignment = Alignment.Center,
         ) {
-            // 底光画在 WebView 下面；WebView 自己是不透明画布，不再被透明合成吞掉
-            Box(
-                Modifier
-                    .matchParentSize()
-                    .clip(FinchShapes.card)
-                    .background(
-                        Brush.radialGradient(
-                            colors = listOf(
-                                tintColor.copy(alpha = 0.32f),
-                                tintColor.copy(alpha = 0.10f),
-                                Color.Transparent,
-                            ),
-                        )
-                    ),
-            )
             key(epoch) {
                 AndroidView(
                     modifier = Modifier.fillMaxSize(),
                     factory = { ctx ->
                         WebView(ctx).apply {
                             setBackgroundColor(bgArgb)
-                            // WebView 自己裁成和收藏卡片一致的 24dp 圆角（不靠父级 Compose clip）
                             outlineProvider = object : android.view.ViewOutlineProvider() {
                                 override fun getOutline(view: View, outline: android.graphics.Outline) {
                                     outline.setRoundRect(0, 0, view.width, view.height, 24f * ctx.resources.displayMetrics.density)
@@ -177,7 +161,8 @@ internal fun CollectionModelViewer(
                             val s = settings
                             s.javaScriptEnabled = true
                             s.domStorageEnabled = false
-                            s.allowFileAccess = false
+                            // 页面本身就是 file:///android_asset 下的本地 HTML，需要允许读 android_asset 脚本资源
+                            s.allowFileAccess = true
                             s.allowContentAccess = false
                             s.builtInZoomControls = false
                             s.displayZoomControls = false
@@ -185,11 +170,8 @@ internal fun CollectionModelViewer(
                             s.cacheMode = WebSettings.LOAD_NO_CACHE
                             s.mediaPlaybackRequiresUserGesture = true
                             webViewClient = object : WebViewClient() {
-                                override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? =
-                                    serveViewerAsset(ctx, request?.url?.scheme, request?.url?.host, request?.url?.path)
-
                                 override fun onPageFinished(view: WebView?, url: String?) {
-                                    // 兜底：有些 WebView 不回调标题变化，直接问一下脚本是否就绪
+                                    // 兜底：有些 WebView 不回调 JS 改的标题，直接问一下脚本是否就绪
                                     view?.postDelayed({
                                         view.evaluateJavascript("(window.Finch3D ? 'ready' : '')") { result ->
                                             if (result?.contains("ready") == true) jsReady = true
@@ -197,10 +179,13 @@ internal fun CollectionModelViewer(
                                     }, 250)
                                 }
 
-                                override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean = true
+                                override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                                    // 只放行本地页面 / data / javascript 自身导航；其他 http(s) 一律不让跳走
+                                    val scheme = request?.url?.scheme
+                                    return !(scheme == "file" || scheme == "data" || scheme == "javascript" || scheme == "about")
+                                }
 
                                 override fun onRenderProcessGone(view: WebView?, detail: RenderProcessGoneDetail?): Boolean {
-                                    // WebView 渲染进程被杀：销毁旧实例并标记重建（最多重试两次），避免整页崩溃或一直空白
                                     runCatching { view?.destroy() }
                                     if (webRef.value === view) webRef.value = null
                                     if (epoch < 2) epoch += 1
@@ -219,20 +204,12 @@ internal fun CollectionModelViewer(
                                     return true
                                 }
                             }
-                            // 主文档直接走内存 HTML（不再依赖主框架拦截），子资源仍由 shouldInterceptRequest 本地提供
-                            loadDataWithBaseURL(
-                                "$VIEWER_ORIGIN/",
-                                viewerHtml(ctx),
-                                "text/html",
-                                "utf-8",
-                                VIEWER_ENTRY_URL,
-                            )
+                            loadUrl(VIEWER_LOCAL_ENTRY_URL)
                         }.also { webRef.value = it }
                     },
                     update = {},
                 )
             }
-            // Compose 侧的兜底提示：WebView 正常时不透明页面会盖住它；WebView 没画出来时用户至少能看到状态 / 重试
             if (!jsReady) {
                 Text(
                     text = if (loadTimedOut) "3D 预览加载失败，点此重试" else "正在载入 3D 模型…",
@@ -256,108 +233,14 @@ internal fun CollectionModelViewer(
     }
 }
 
-// ------------------------------------------------------------------ 本地资源服务（只放行 viewer 自己的文件）
-
-// 用 WebView 本地资源拦截的常规保留域名，避免 .local 之类主机名在个别系统上的解析/策略差异
-private const val VIEWER_HOST = "appassets.androidplatform.net"
-private const val VIEWER_ORIGIN = "https://$VIEWER_HOST"
-private const val VIEWER_ENTRY_URL = "$VIEWER_ORIGIN/index.html"
-private const val VIEWER_ASSET_ROOT = "collection3d"
-
-private var cachedViewerHtml: String? = null
-
-/** 主文档不进拦截器，直接读 assets 里的 index.html 通过 loadDataWithBaseURL 加载 */
-private fun viewerHtml(context: Context): String =
-    cachedViewerHtml ?: context.assets.open("$VIEWER_ASSET_ROOT/index.html")
-        .bufferedReader(Charsets.UTF_8)
-        .use { it.readText() }
-        .also { cachedViewerHtml = it }
-
 private fun colorToHex(color: Color): String = String.format(Locale.US, "#%06X", 0xFFFFFF and color.toArgb())
-
-private fun viewerHeaders(): Map<String, String> = mapOf(
-    "Cache-Control" to "no-store",
-    "Access-Control-Allow-Origin" to "*",
-    "Cross-Origin-Resource-Policy" to "cross-origin",
-)
-
-/**
- * viewer 封面用的小缓存：封面压缩成 JPEG 后按内容哈希存一份，页面通过本地拦截取图。
- * 只保留最近 4 张，避免 WebView 销毁后内存常驻。
- */
-internal object ViewerCoverStore {
-    private val cache = object : LruCache<String, ByteArray>(4) {}
-
-    fun put(bytes: ByteArray): String {
-        val digest = MessageDigest.getInstance("SHA-1").digest(bytes)
-        val hex = "0123456789abcdef"
-        val token = buildString(16) {
-            for (i in 0 until 8) {
-                val b = digest[i].toInt() and 0xFF
-                append(hex[b ushr 4])
-                append(hex[b and 0x0F])
-            }
-        }
-        cache.put(token, bytes)
-        return token
-    }
-
-    fun get(token: String): ByteArray? = cache.get(token)
-}
-
-private fun viewerEmptyResponse(status: Int, reason: String): WebResourceResponse =
-    WebResourceResponse(
-        "text/plain", "utf-8", status, reason,
-        viewerHeaders(),
-        ByteArrayInputStream(ByteArray(0)),
-    )
-
-/**
- * 把 https://appassets.androidplatform.net/<file> 映射到 APK 的 assets/collection3d/<file>；
- * 封面另走 https://appassets.androidplatform.net/cover/<token>.jpg（进程内缓存，不落盘）。
- * 其他任何主机、协议或路径（包括 .. 穿越、非白名单后缀）一律 403/404，页面拿不到别的资产，也不出网。
- */
-internal fun serveViewerAsset(context: Context, scheme: String?, host: String?, path: String?): WebResourceResponse {
-    if (scheme != "https" || host != VIEWER_HOST) return viewerEmptyResponse(403, "Forbidden")
-    val clean = path?.removePrefix("/")?.takeIf { it.isNotBlank() } ?: return viewerEmptyResponse(404, "Not Found")
-    if (clean.contains("..") || clean.contains('\\') || clean.startsWith("/")) return viewerEmptyResponse(404, "Not Found")
-
-    if (clean.startsWith("cover/") && clean.endsWith(".jpg")) {
-        val token = clean.removePrefix("cover/").removeSuffix(".jpg")
-        if (token.isEmpty() || !token.all { it in '0'..'9' || it in 'a'..'f' }) return viewerEmptyResponse(404, "Not Found")
-        val bytes = ViewerCoverStore.get(token) ?: return viewerEmptyResponse(404, "Not Found")
-        return WebResourceResponse(
-            "image/jpeg", null, 200, "OK",
-            viewerHeaders(),
-            ByteArrayInputStream(bytes),
-        )
-    }
-
-    val mime = when {
-        clean.endsWith(".html") -> "text/html"
-        clean.endsWith(".js") -> "application/javascript"
-        clean.endsWith(".glb") -> "model/gltf-binary"
-        clean.endsWith(".png") -> "image/png"
-        clean.endsWith(".css") -> "text/css"
-        clean.endsWith(".json") -> "application/json"
-        else -> return viewerEmptyResponse(404, "Not Found")
-    }
-    val encoding = if (mime.startsWith("text/") || mime == "application/javascript" || mime == "application/json") "utf-8" else null
-    return try {
-        val stream = context.assets.open("$VIEWER_ASSET_ROOT/$clean")
-        WebResourceResponse(mime, encoding, 200, "OK", viewerHeaders(), stream)
-    } catch (e: Exception) {
-        viewerEmptyResponse(404, "Not Found")
-    }
-}
 
 // ------------------------------------------------------------------ 封面加载
 
-/** 封面 → 压缩 JPEG →  ViewerCoverStore token；交给 JS 的是一个很短的 https://appassets.androidplatform.net/cover/<token>.jpg */
 @Composable
-private fun rememberModelCoverToken(url: String?): State<String?> {
+private fun rememberModelCover(url: String?): State<Bitmap?> {
     val appContext = LocalContext.current
-    return produceState<String?>(initialValue = null, key1 = url, key2 = appContext) {
+    return produceState<Bitmap?>(initialValue = null, key1 = url, key2 = appContext) {
         value = if (url.isNullOrBlank()) {
             null
         } else {
@@ -365,17 +248,20 @@ private fun rememberModelCoverToken(url: String?): State<String?> {
                 runCatching {
                     val request = ImageRequest.Builder(appContext)
                         .data(url)
-                        // 交给 WebView 的贴图必须软件位图；1024 足够封面贴纸与盒面清晰
                         .allowHardware(false)
-                        .size(1024)
+                        .size(800)
                         .build()
                     val result = SingletonImageLoader.get(appContext).execute(request)
-                    val bitmap = result.image?.toBitmap() ?: return@runCatching null
-                    val out = ByteArrayOutputStream()
-                    if (!bitmap.compress(Bitmap.CompressFormat.JPEG, 88, out)) return@runCatching null
-                    ViewerCoverStore.put(out.toByteArray())
+                    result.image?.toBitmap()
                 }.getOrNull()
             }
         }
     }
 }
+
+/** 位图 → JPEG data URL（约百 KB 级，eval 脚本远小于 Binder 上限；data URL 图也不会污染 canvas） */
+private fun bitmapToJpegDataUrl(bitmap: Bitmap): String? = runCatching {
+    val out = ByteArrayOutputStream()
+    bitmap.compress(Bitmap.CompressFormat.JPEG, 85, out)
+    "data:image/jpeg;base64," + Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+}.getOrNull()
