@@ -14,6 +14,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
@@ -125,6 +126,8 @@ fun GlassSurface(
             interactionSource = interactionSource,
             onClick = onClick,
             onLongClick = onLongClick,
+            glowState = rememberPressGlowState(),
+            glowColor = PressGlowDefaults.color(finchBundle().isDark),
             content = content,
         )
         return
@@ -136,6 +139,9 @@ fun GlassSurface(
     // 每张卡片都白占一个 GraphicsLayer（一屏十几张，纯浪费）
     val layer = if (backdrop != null) backdrop else rememberOwnBackdrop()
     val source = interactionSource ?: remember { MutableInteractionSource() }
+    // 按压柔光：按住时手指处亮起一团柔光并跟手（v0.37）
+    val glowState = rememberPressGlowState()
+    val glowColor = remember(dark) { PressGlowDefaults.color(dark) }
 
     // 嵌套玻璃：把这张面板「已经画好的玻璃结果」导出成一层采样源，交给卡内控件用。
     // 没有这一步，卡里的按钮/开关只能采到根部的氛围背景，折射区域对不上，
@@ -150,7 +156,8 @@ fun GlassSurface(
     val exportLayer = if (canExport) rememberLayerBackdrop() else null
 
     val edge = remember(glass, style) { glass.edge.copy(alpha = glass.edge.alpha * style.edgeAlpha) }
-    val border = remember(edge) { BorderStroke(1.dp, edge) }
+    // 玻璃描边改成竖向渐变：顶缘最亮（接光），中部收细，底部略有回光——比整圈同亮更像玻璃切面
+    val border = remember(edge) { BorderStroke(1.dp, glassBorderBrush(edge)) }
     val tint = remember(glass, style) { glass.tint.copy(alpha = glass.tint.alpha * style.tintScale) }
     // 顶部一层极淡的高光，玻璃「有厚度」的关键；抽出来是为了不在每帧绘制时重新分配 Brush
     val sheen = remember(style, dark) {
@@ -170,7 +177,8 @@ fun GlassSurface(
     // 整条玻璃绘制链锁成同一个 Modifier 实例：drawBackdrop 每次调用都会 new 一个 ShapeProvider，
     // 而 ShapeProvider 按引用比较 —— 卡片只要重组一次，就会重建 shader 链并重录 5 个离屏层
     // （shadow / highlight 的 BlurMaskFilter 也在其中）。锁住之后重组不再触发重录，视觉零变化。
-    val glassModifier = remember(layer, shape, style, tint, sheen, highlight, shadow, exportLayer) {
+    val clickable = onClick != null
+    val glassModifier = remember(layer, shape, style, tint, sheen, highlight, shadow, exportLayer, glowColor, clickable, dark) {
         Modifier.drawBackdrop(
             backdrop = layer,
             shape = { shape },
@@ -196,6 +204,8 @@ fun GlassSurface(
             onDrawSurface = {
                 drawRect(tint)
                 drawRect(sheen)
+                // 按压柔光画在玻璃表面之上、内容之下：文字和图标不会被光盖住
+                if (clickable) drawPressGlow(glowState, glowColor)
             },
         )
     }
@@ -212,6 +222,8 @@ fun GlassSurface(
                     interactionSource = source,
                     onClick = onClick,
                     onLongClick = onLongClick,
+                ).then(
+                    Modifier.finchPressGlow(glowState, enabled = enabled),
                 )
             } else {
                 Modifier
@@ -253,6 +265,8 @@ private fun SolidPanel(
     interactionSource: MutableInteractionSource?,
     onClick: (() -> Unit)?,
     onLongClick: (() -> Unit)?,
+    glowState: PressGlowState,
+    glowColor: Color,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -276,7 +290,7 @@ private fun SolidPanel(
     val stroke = remember(scheme, style, dark) {
         val base = if (dark) scheme.outlineVariant else scheme.outline
         val alpha = if (dark) style.edgeAlpha * 0.9f else style.edgeAlpha * 0.7f
-        BorderStroke(1.dp, base.copy(alpha = alpha))
+        BorderStroke(1.dp, glassBorderBrush(base.copy(alpha = alpha)))
     }
 
     Box(
@@ -289,13 +303,24 @@ private fun SolidPanel(
                         interactionSource = source,
                         onClick = onClick,
                         onLongClick = onLongClick,
-                    )
+                    ).then(Modifier.finchPressGlow(glowState, enabled = enabled))
                 } else {
                     Modifier
                 }
             )
             .background(fill, shape)
-            .border(stroke, shape),
+            .border(stroke, shape)
+            .drawBehind { if (onClick != null) drawPressGlow(glowState, glowColor) },
         content = content,
     )
 }
+
+/**
+ * 玻璃描边的竖向渐变：顶缘最亮（像切面接住环境光），中段收细，底缘略有回光。
+ * 整圈同亮会让玻璃看起来像贴纸；有明暗变化才像一块有厚度的玻璃。
+ */
+private fun glassBorderBrush(edge: Color): Brush = Brush.verticalGradient(
+    0f to edge.copy(alpha = (edge.alpha * 1.25f).coerceAtMost(1f)),
+    0.42f to edge.copy(alpha = edge.alpha * 0.42f),
+    1f to edge.copy(alpha = edge.alpha * 0.9f),
+)

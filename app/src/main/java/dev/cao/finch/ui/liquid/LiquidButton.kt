@@ -40,6 +40,9 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import dev.cao.finch.ui.design.PressGlowDefaults
+import dev.cao.finch.ui.design.drawPressGlow
+import dev.cao.finch.ui.design.rememberPressGlowState
 import androidx.compose.ui.util.fastCoerceAtMost
 import androidx.compose.ui.util.lerp
 import com.kyant.backdrop.Backdrop
@@ -78,6 +81,9 @@ fun LiquidButton(
 ) {
     val animationScope = rememberCoroutineScope()
     val interactive = isInteractive && enabled
+    // 按压柔光：按住时以手指为中心亮起的一团柔光，跟手移动、抬手散开（v0.37）
+    val glowState = rememberPressGlowState()
+    val glowColor = Color.White.copy(alpha = 0.5f)
 
     // 按下进度：唯一来源是 clickable 的 Press 交互。按下 → 1，抬手/滑出/取消 → 0，
     // 全由 Clickable 负责，任何被消费的 up 都不影响这里。
@@ -144,6 +150,7 @@ fun LiquidButton(
                     if (pressProgress > 0f) {
                         drawRect(Color.White.copy(alpha = 0.14f * pressProgress))
                     }
+                    if (interactive) drawPressGlow(glowState, glowColor)
                 },
             )
             .clickable(
@@ -166,14 +173,24 @@ fun LiquidButton(
                                     down != null -> {
                                         startPosition = down.position
                                         animationScope.launch { dragOffset.snapTo(Offset.Zero) }
+                                        glowState.press(
+                                            at = down.position,
+                                            targetRadius = PressGlowDefaults.radius(
+                                                width = size.width.toFloat(),
+                                                height = size.height.toFloat(),
+                                                density = this@pointerInput,
+                                            ),
+                                        )
                                     }
 
                                     moving != null -> {
                                         val delta = moving.position - startPosition
                                         animationScope.launch { dragOffset.snapTo(delta) }
+                                        glowState.moveTo(moving.position)
                                     }
 
                                     up != null -> {
+                                        glowState.release()
                                         animationScope.launch {
                                             dragOffset.animateTo(
                                                 Offset.Zero,
