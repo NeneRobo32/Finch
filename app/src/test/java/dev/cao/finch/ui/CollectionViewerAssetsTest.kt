@@ -34,6 +34,8 @@ class CollectionViewerAssetsTest {
         assertTrue(html.contains("templates/data.js"))
         assertTrue(html.contains("id=\"stage\""))
         assertTrue(html.contains("id=\"loading\""))
+        // 真机回归：html/body 用 100vh 或 px 尺寸，不能再只靠 height:100%（某些 WebView 会算成 0px）
+        assertTrue(html.contains("100vh") && html.contains("position:fixed"))
 
         val js = assetBytes("collection3d/finch3d.js")
         assertTrue("查看器脚本应打包含 three.js 与业务逻辑", js.size > 500_000)
@@ -41,6 +43,7 @@ class CollectionViewerAssetsTest {
         assertTrue(jsText.contains("Finch3D"))
         assertTrue(jsText.contains("-data.js"))
         assertTrue(jsText.contains("FINCH_TPL"))
+        assertTrue(jsText.contains("innerHeight"))
 
         val tplData = String(assetBytes("collection3d/templates/data.js"), Charsets.US_ASCII)
         assertTrue(tplData.contains("data:image/png;base64,"))

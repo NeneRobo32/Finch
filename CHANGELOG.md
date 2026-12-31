@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.36.3 (2026-12-24)
+
+### 找到并修掉「收藏 3D 一直显示不出来」的真机根因：画布被排成了 0 高度
+
+- **根因**（USB 调试实机复现定位）：页面本身、脚本、WebGL2 和模型加载在真机上其实都成功了（`document.title` 已是 `finch3d-ready`），但查看器外层 `html, body` 的 `height:100%` 在该 WebView 中被解析成 `0px`，于是 `position:absolute; inset:0` 的 `#stage` 和 `height:100%` 的 `<canvas>` 高度都成了 **0**——模型画进了缓冲，却没有任何可见高度。顶部 `#loading` 同理高为 0，所以连「正在载入」文字也不见，看起来就是纯背景的一块空白。
+- **修法**：不再依赖 `height:100%` 链式继承高度：外层用 `100vw/100vh` + `position:fixed`，并由 JS 用 `window.innerWidth/innerHeight` 显式把 `html`、`body`、`#stage` 写成像素宽高；`renderer.setSize(w, h, true)` 把 `<canvas>` 的 CSS 宽高也直接写成像素。`resize()` 在元素高度为 0 时回退到视口尺寸，加载层只有在画布真实高度大于 0 时才隐藏。
+- **保留 0.36.2 的纯本地加载**：页面从 `file:///android_asset/collection3d/index.html` 打开，模型与模板经本地 `<script>` 数据脚本解析，不走 http 也不走 `fetch(file://)`。
+- **测试**：资源用例新增防回归断言（`index.html` 使用 `100vh`/`position:fixed`，脚本包含 `innerHeight` 尺寸逻辑）；其余用例不变。versionCode 124 / versionName 0.36.3。
+
 ## 0.36.2 (2026-12-24)
 
 ### 彻底离线化收藏 3D 页面：不再有任何 http 请求，修掉「网页无法打开」
