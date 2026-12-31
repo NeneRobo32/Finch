@@ -40,6 +40,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import dev.cao.finch.ui.design.FinchMotion
 import dev.cao.finch.ui.design.PressGlowDefaults
 import dev.cao.finch.ui.design.drawPressGlow
 import dev.cao.finch.ui.design.rememberPressGlowState
@@ -91,8 +92,8 @@ fun LiquidButton(
     val pressed by interactionSource.collectIsPressedAsState()
     val pressProgress by animateFloatAsState(
         targetValue = if (interactive && pressed) 1f else 0f,
-        // 按下要「说到就到」：900 刚度约 60ms 起亮，抬手回落略带回弹。
-        animationSpec = spring(dampingRatio = 0.72f, stiffness = 900f, visibilityThreshold = 0.001f),
+        // 按下要「说到就到」，松手按 0.62 阻尼回弹一下（v0.38：按下回弹更明显）。
+        animationSpec = FinchMotion.pressRelease(),
         label = "liquidPressProgress",
     )
 

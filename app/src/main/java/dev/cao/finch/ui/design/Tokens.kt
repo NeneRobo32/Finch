@@ -1,6 +1,7 @@
 package dev.cao.finch.ui.design
 
 import androidx.compose.animation.core.FiniteAnimationSpec
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.combinedClickable
@@ -14,7 +15,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 
@@ -106,6 +111,27 @@ object FinchMotion {
             stiffness = stiffness(Spring.StiffnessMedium),
         )
 
+    /** 按响应周期（秒）与阻尼比创建弹簧；刚度同样跟随动画速度档位缩放 */
+    private fun <T> springFor(response: Float, damping: Float): FiniteAnimationSpec<T> {
+        val w = 2f * kotlin.math.PI.toFloat() / response
+        return spring(dampingRatio = damping, stiffness = (w * w) / current.timeScale)
+    }
+
+    /** 控件换档（开关 / 滑块 / 分段）：0.34s 响应、0.86 阻尼，到位稳、不晃 */
+    fun <T> control(): FiniteAnimationSpec<T> = springFor(0.34f, 0.86f)
+
+    /** 选中反馈 / 弹性分离：0.34s 响应、0.55 阻尼，带明显回弹 */
+    fun <T> bounce(): FiniteAnimationSpec<T> = springFor(0.34f, 0.55f)
+
+    /** 按下：0.22s 响应、0.62 阻尼，跟手又快 */
+    fun <T> pressDown(): FiniteAnimationSpec<T> = springFor(0.22f, 0.62f)
+
+    /** 松开：0.38s 响应、0.62 阻尼，回弹一下再停 */
+    fun <T> pressRelease(): FiniteAnimationSpec<T> = springFor(0.38f, 0.62f)
+
+    /** 拖尾（分段滑块后沿 / 跟手元素）：比 [control] 慢半拍，0.48s 响应、0.92 阻尼 */
+    fun <T> trail(): FiniteAnimationSpec<T> = springFor(0.48f, 0.92f)
+
     /** IntOffset 页面转场用（spring 的 visibilityThreshold 对 IntOffset 无意义，置空） */
     fun pageOffset(): FiniteAnimationSpec<androidx.compose.ui.unit.IntOffset> =
         spring(dampingRatio = 0.9f, stiffness = stiffness(360f), visibilityThreshold = null)
@@ -135,7 +161,11 @@ object FinchMotion {
 }
 
 /**
- * 统一点击反馈：光泽涟漪 + 按压缩放（0.97）。
+ * 统一点击反馈：涟漪 + 弹性按压（v0.38 重做）。
+ *
+ * 按下时整体缩到 0.96，并朝手指方向最多移动 3dp（按到卡片右下角就微微往右下压），
+ * 松手按 0.62 阻尼的弹簧回弹，会有一次轻微过冲——和 iOS 式按压手感一致。
+ * 只读指针位置，不消费事件，与 clickable / 长按 / 滚动完全兼容。
  * 与 [androidx.compose.foundation.clickable] 用法一致，长按可选。
  */
 fun Modifier.finchClickable(
@@ -149,18 +179,46 @@ fun Modifier.finchClickable(
 ): Modifier = composed {
     val source = interactionSource ?: remember { MutableInteractionSource() }
     val pressed by source.collectIsPressedAsState()
-    // 保留 graphicsLayer（按压/抬手时切换 modifier 链会重置手势），但把 State 的读取
+    // 保留 graphicsLayer（按压/抬手时切换 modifier 链会重置手势），State 的读取
     // 留在绘制阶段：弹簧每帧只失效图层，不再让整个点击链逐帧重组。
-    val scale = androidx.compose.animation.core.animateFloatAsState(
-        targetValue = if (pressed && enabled) 0.97f else 1f,
-        animationSpec = FinchMotion.press(),
+    val press = animateFloatAsState(
+        targetValue = if (pressed && enabled) 1f else 0f,
+        animationSpec = FinchMotion.pressRelease(),
         label = "finchPress",
     )
+    // 手指相对元素中心的归一化方向（-1..1），只在按下/拖动时更新
+    var pull by remember { mutableStateOf(Offset.Zero) }
+    val maxShiftPx = with(LocalDensity.current) { 3.dp.toPx() }
     this
         .graphicsLayer {
-            val value = scale.value
-            scaleX = value
-            scaleY = value
+            val p = press.value
+            val s = 1f - 0.04f * p
+            scaleX = s
+            scaleY = s
+            val shift = maxShiftPx * p.coerceAtLeast(0f)
+            translationX = pull.x * shift
+            translationY = pull.y * shift
+        }
+        .pointerInput(enabled) {
+            if (!enabled) return@pointerInput
+            awaitPointerEventScope {
+                while (true) {
+                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                    val active = event.changes.firstOrNull { it.pressed } ?: continue
+                    val w = size.width.toFloat().coerceAtLeast(1f)
+                    val h = size.height.toFloat().coerceAtLeast(1f)
+                    val dx = active.position.x - w / 2f
+                    val dy = active.position.y - h / 2f
+                    val len = kotlin.math.hypot(dx.toDouble(), dy.toDouble()).toFloat()
+                    val maxLen = minOf(w, h) * 0.5f
+                    pull = if (len > 0.001f && maxLen > 0f) {
+                        val f = (len / maxLen).coerceIn(0f, 1f) / len
+                        Offset(dx * f, dy * f)
+                    } else {
+                        Offset.Zero
+                    }
+                }
+            }
         }
         .then(
             if (onLongClick != null) {

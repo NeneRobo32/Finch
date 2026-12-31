@@ -80,6 +80,7 @@ import dev.cao.finch.ui.design.FinchMotion
 import dev.cao.finch.ui.design.FinchSegmented
 import dev.cao.finch.ui.design.FinchSheet
 import dev.cao.finch.ui.design.FinchSnackbarHost
+import dev.cao.finch.ui.design.LocalFinchToast
 import dev.cao.finch.ui.design.FinchSpace
 import dev.cao.finch.ui.design.FinchTextField
 import dev.cao.finch.ui.design.finchClickable
@@ -153,9 +154,12 @@ fun HomeScreen(
     val runningPaused by dev.cao.finch.timer.TimerServiceBridge.isPaused.collectAsState()
     val syncing by viewModel.syncing.collectAsState()
     val snackbarHostState = remember { androidx.compose.material3.SnackbarHostState() }
+    val toast = LocalFinchToast.current
     LaunchedEffect(Unit) {
         viewModel.syncMessage.collect { msg ->
-            snackbarHostState.showSnackbar(msg)
+            // v0.38：同步结果走顶部玻璃横幅通知（独立于页面，切 tab 也能看到）；
+            // 没有通知宿主时退回旧 Snackbar
+            if (toast != null) toast.show(msg) else snackbarHostState.showSnackbar(msg)
         }
     }
     // rememberSaveable：旋转/进程重建后搜索、筛选、详情页位置都不丢
@@ -208,32 +212,34 @@ fun HomeScreen(
     AnimatedContent(
         targetState = selectedGameId,
         transitionSpec = {
+            // v0.38：iOS 式整页侧推——详情页自右侧整幅推进来，主页向左让出 30% 视差并淡出；
+            // 返回时镜像播放。全程走同一根临界阻尼弹簧，快速连点也不会跳帧。
             if (targetState != null) {
-                (fadeIn(dev.cao.finch.ui.design.FinchMotion.page<Float>()) + slideInHorizontally(
-                    animationSpec = dev.cao.finch.ui.design.FinchMotion.pageOffset(),
-                    initialOffsetX = { it / 8 },
-                )) togetherWith
-                    (fadeOut(androidx.compose.animation.core.tween(
-                        FinchMotion.ms(FinchMotion.BASE_FADE_OUT),
-                    )) + slideOutHorizontally(
-                        animationSpec = androidx.compose.animation.core.tween(
-                            FinchMotion.ms(FinchMotion.BASE_PAGE_SLIDE),
-                        ),
-                        targetOffsetX = { -it / 16 },
-                    ))
+                (slideInHorizontally(
+                    animationSpec = FinchMotion.pageOffset(),
+                    initialOffsetX = { it },
+                ) + fadeIn(androidx.compose.animation.core.tween(
+                    FinchMotion.ms(FinchMotion.BASE_FADE_IN),
+                ))) togetherWith
+                    (slideOutHorizontally(
+                        animationSpec = FinchMotion.pageOffset(),
+                        targetOffsetX = { -it * 3 / 10 },
+                    ) + fadeOut(androidx.compose.animation.core.tween(
+                        FinchMotion.ms(FinchMotion.BASE_PAGE_OUT),
+                    )))
             } else {
-                (fadeIn(dev.cao.finch.ui.design.FinchMotion.page<Float>()) + slideInHorizontally(
-                    animationSpec = dev.cao.finch.ui.design.FinchMotion.pageOffset(),
-                    initialOffsetX = { -it / 8 },
-                )) togetherWith
-                    (fadeOut(androidx.compose.animation.core.tween(
-                        FinchMotion.ms(FinchMotion.BASE_FADE_OUT),
-                    )) + slideOutHorizontally(
-                        animationSpec = androidx.compose.animation.core.tween(
-                            FinchMotion.ms(FinchMotion.BASE_PAGE_SLIDE),
-                        ),
-                        targetOffsetX = { it / 16 },
-                    ))
+                (slideInHorizontally(
+                    animationSpec = FinchMotion.pageOffset(),
+                    initialOffsetX = { -it * 3 / 10 },
+                ) + fadeIn(androidx.compose.animation.core.tween(
+                    FinchMotion.ms(FinchMotion.BASE_FADE_IN),
+                ))) togetherWith
+                    (slideOutHorizontally(
+                        animationSpec = FinchMotion.pageOffset(),
+                        targetOffsetX = { it },
+                    ) + fadeOut(androidx.compose.animation.core.tween(
+                        FinchMotion.ms(FinchMotion.BASE_PAGE_OUT),
+                    )))
             }
         },
         label = "homeDetailTransition",

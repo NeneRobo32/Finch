@@ -82,6 +82,7 @@ import dev.cao.finch.ui.design.GlassStyle
 import dev.cao.finch.ui.design.GlassSurface
 import dev.cao.finch.ui.design.InsetSurface
 import dev.cao.finch.ui.design.LocalFinchBackdrop
+import dev.cao.finch.ui.design.LocalFinchToast
 import dev.cao.finch.ui.theme.BackgroundStyle
 import dev.cao.finch.ui.theme.FinchShapes
 import dev.cao.finch.ui.theme.LocalGlassEnabled
@@ -105,6 +106,7 @@ fun PreviewGallery(onClose: () -> Unit) {
     // 画廊是叠在设置页之上的独立页面：系统返回键要关闭画廊，而不是被外层 scaffold 截成回主页
     BackHandler { onClose() }
     val glassEnabledNow = LocalGlassEnabled.current
+    val toast = LocalFinchToast.current
     // 自带一份采样源：画廊整页覆盖在设置页之上，若沿用外层的 backgroundBackdrop，
     // 玻璃采到的仍是被盖住的氛围光，位置对不上会出现「透出别处内容」的错位感。
     val backdrop = rememberLayerBackdrop()
@@ -196,6 +198,19 @@ fun PreviewGallery(onClose: () -> Unit) {
                     Row(horizontalArrangement = Arrangement.spacedBy(FinchSpace.sm)) {
                         FinchButton(text = "次要", onClick = {}, variant = FinchButtonVariant.Ghost)
                         FinchButton(text = "删除", onClick = {}, variant = FinchButtonVariant.Danger)
+                    }
+                    Spacer(Modifier.height(FinchSpace.sm))
+                    Row(horizontalArrangement = Arrangement.spacedBy(FinchSpace.sm)) {
+                        FinchButton(
+                            text = "顶部通知",
+                            onClick = {
+                                toast?.show(
+                                    message = "已同步 3 款游戏的时长",
+                                    icon = Icons.Filled.Check,
+                                )
+                            },
+                            variant = FinchButtonVariant.Glass,
+                        )
                     }
                     Spacer(Modifier.height(FinchSpace.sm))
                     Row(horizontalArrangement = Arrangement.spacedBy(FinchSpace.sm)) {

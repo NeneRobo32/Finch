@@ -1,6 +1,8 @@
 package dev.cao.finch.ui
 
 import androidx.compose.animation.core.Animatable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -23,6 +25,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.activity.compose.LocalActivity
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
@@ -41,6 +45,7 @@ import dev.cao.finch.ui.gamedetail.HltbEmptyRow
 import dev.cao.finch.ui.gamedetail.HltbProgressCard
 import java.time.Duration
 import kotlinx.coroutines.delay
+import kotlin.math.abs
 import kotlinx.coroutines.launch
 
 /**
@@ -160,7 +165,36 @@ fun GameDetailScreen(
         }
     }
 
-    Box(Modifier.fillMaxSize()) {
+    Box(
+        Modifier
+            .fillMaxSize()
+            // v0.38：屏幕左缘向右滑返回（横向位移为主才接管，竖向滚动不受影响）
+            .pointerInput(onBack) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    val edge = 44.dp.toPx()
+                    if (down.position.x > edge) return@awaitEachGesture
+                    val slop = viewConfiguration.touchSlop
+                    var claimed = false
+                    var totalDx = 0f
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        if (!change.pressed) {
+                            if (claimed && totalDx > 88.dp.toPx()) onBack()
+                            break
+                        }
+                        val dx = change.position.x - down.position.x
+                        val dy = change.position.y - down.position.y
+                        if (!claimed && dx > slop && dx > abs(dy) * 1.2f) claimed = true
+                        if (claimed) {
+                            totalDx = dx
+                            change.consume()
+                        }
+                    }
+                }
+            },
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
